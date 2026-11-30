@@ -20,6 +20,7 @@ PRUNE_DAYS = _env("NEWS_PRUNE_DAYS", 7, int)
 POLL_SECONDS = _env("NEWS_POLL_SECONDS", 300, int)       # cada cuánto se leen los medios
 FETCH_TIMEOUT = _env("NEWS_FETCH_TIMEOUT", 15, int)
 FETCH_THREADS = _env("NEWS_FETCH_THREADS", 12, int)
+HOROSCOPE_ENABLED = _env("NEWS_HOROSCOPE", 1, int)  # horóscopo semanal del teletexto (1 llamada a la IA por semana)
 AI_STALE_FILTER = _env("NEWS_AI_STALE_FILTER", 1, int)  # la IA descarta noticias caducadas al redactarlas
 MAX_ARTICLE_AGE_H = _env("NEWS_MAX_ARTICLE_AGE_H", 48, int)  # se ignoran artículos más antiguos
 CLUSTER_ACTIVE_H = _env("NEWS_CLUSTER_ACTIVE_H", 72, int)    # una noticia sin novedades en este tiempo se cierra

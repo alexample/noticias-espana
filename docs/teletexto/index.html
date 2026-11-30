@@ -58,7 +58,7 @@ const COLS = 40, ROWS = 25;
 const COLOR = { k: "#000000", r: "#ff2b2b", g: "#25e325", y: "#ffee33", b: "#2a3cff", m: "#ff3dff", c: "#2ee6e6", w: "#ffffff" };
 const DAYS = ["D", "L", "M", "X", "J", "V", "S"];
 const MONTHS = ["ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV", "DIC"];
-const ROTATE_MS = 12000;
+const ROTATE_MS = 25000;                 // tiempo entre subpáginas
 
 class Page {
   constructor() {
@@ -405,6 +405,11 @@ function buildPages(data) {
   pages[400] = () => foreignPages(stories, storyPage);
   pages[500] = () => pressPages(stories);
   pages[700] = () => helpPages();
+  if (data.horoscopo && data.horoscopo.signs) {
+    const h = data.horoscopo;
+    pages[656] = () => [horoscopeIndex(h)];
+    h.signs.forEach((sg, i) => { pages[657 + i] = () => horoscopePages(h, i); });
+  }
   return pages;
 }
 
@@ -414,7 +419,7 @@ function indexPage(data, lists) {
   const entries = [
     ["Portada", 101], ...SECTIONS.map(s => [s.label, s.base]),
     ["Qué dicen los lectores", 300], ["Eco en la prensa extranjera", 400],
-    ["Titulares de cada medio", 500], ["Cómo funciona DobleCheck", 700],
+    ["Titulares de cada medio", 500], ["Horóscopo semanal", 656], ["Cómo funciona DobleCheck", 700],
   ];
   let r = 5;
   for (const [label, num] of entries) { p.put(r, 1, dotted(label, num, 38), "c", null, num); r++; }
@@ -599,7 +604,7 @@ function helpPages() {
   const texts = [
     "DobleCheck junta lo que publican todos los medios españoles sobre una misma noticia, sin IA, y la IA solo la redacta.",
     "✓ Un medio: publicada, pendiente de confirmar.  ✓✓ Varios medios la confirman.",
-    "AHORA (102): última hora y noticias que más se mueven. Secciones en 120, 140, 160, 180, 200 y 220.",
+    "AHORA (102): última hora y noticias que más se mueven. Secciones en 120, 140, 160, 180, 200 y 220. Horóscopo en 656.",
     "Teclea tres cifras para ir a una página, o toca un titular. Las páginas largas pasan solas: pulsa HOLD para pararlas.",
   ];
   const p = new Page();
@@ -609,6 +614,57 @@ function helpPages() {
   bar(p, 23, "Cómo funciona DobleCheck", "w", "r");
   fastext(p, [["Índice", 100], ["Portada", 101], ["Ahora", 102], ["Web", 1]]);
   return [p];
+}
+
+// ---------------------------------------------------------------- horóscopo (656-668)
+function horoscopeIndex(h) {
+  const p = new Page();
+  bigTitle(p, "HOROSCOPO", "c");
+  p.attr[4] = "dh";
+  const sub = `Del ${h.from} al ${h.to}`;
+  p.put(4, Math.max(1, Math.floor((COLS - sub.length) / 2)), sub, "y");
+  for (let i = 0; i < 6; i++) {
+    const r = 7 + i * 2;
+    p.attr[r] = "dh";
+    for (const [k, c0] of [[i, 2], [i + 6, 21]]) {
+      const sg = h.signs[k];
+      if (!sg) continue;
+      p.fill(r, "b", c0, c0 + 17).put(r, c0 + 1, dotted(sg.name, 657 + k, 15), "c", "b", 657 + k);
+    }
+  }
+  p.attr[20] = { rule: "c" };
+  p.put(21, 1, "Entretenimiento · nuevo cada lunes", "w");
+  fastext(p, [["Índice", 100], ["Portada", 101], ["Aries", 657], ["Piscis", 668]]);
+  return p;
+}
+
+function horoscopePages(h, i) {
+  const sg = h.signs[i], num = 657 + i;
+  const blocks = [[null, sg.general, "w"], ["AMOR", sg.amor, "m"], ["TRABAJO", sg.trabajo, "g"], ["SALUD", sg.salud, "c"]];
+  const lines = [];
+  for (const [label, text, color] of blocks) {
+    if (!text) continue;
+    wrap(label ? `${label}: ${text}` : text, 38).forEach(l => lines.push([l, color]));
+    lines.push(null);
+  }
+  const extra = [sg.numero && `Número de la suerte: ${sg.numero}`, sg.color && `Color: ${sg.color}`].filter(Boolean).join(" · ");
+  if (extra) lines.push([fit(extra, 38), "y"]);
+  const pages = [], first = 8, last = 21, per = last - first + 1;
+  for (let k = 0; k < Math.max(1, lines.length); k += per) {
+    const p = new Page();
+    bigTitle(p, "HOROSCOPO", "c");
+    p.attr[5] = "dh";
+    p.put(5, 1, sg.name.toUpperCase(), "y").put(5, 39 - sg.dates.length, sg.dates, "w");
+    let r = first;
+    for (const ln of lines.slice(k, k + per)) { if (ln) p.put(r, 1, ln[0], ln[1]); r++; }
+    pages.push(p);
+  }
+  pages.forEach(p => {
+    bar(p, 23, `Semana del ${h.from} al ${h.to}`, "w", "b", 656);
+    fastext(p, [["Índice", 100], ["Horóscopo", 656], [h.signs[(i + 11) % 12].name, num === 657 ? 668 : num - 1],
+                [h.signs[(i + 1) % 12].name, num === 668 ? 657 : num + 1]]);
+  });
+  return pages;
 }
 
 function emptyPage(title, msg) {

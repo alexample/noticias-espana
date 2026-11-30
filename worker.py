@@ -18,6 +18,7 @@ import breaking
 import db
 import export
 import feeds
+import horoscopo
 import intl
 import meneame
 import telegram
@@ -302,6 +303,10 @@ def run_cycle(conn, fetcher=feeds.fetch_source, now=None, telegram_inline=True):
         log.exception("Menéame falló")
     stats["ai_written"] = write_pending(conn, now)
     stats["readers"] = youtube.summarize_pending(conn, now)
+    try:
+        horoscopo.update(conn, now)
+    except Exception:
+        log.exception("Horóscopo falló")
     export.prune(conn, config.PRUNE_DAYS)
     stats["exported"] = export.export_static(conn)
     if telegram_inline:

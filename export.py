@@ -272,7 +272,11 @@ def export_static(conn, out_dir=None, hours=48, limit=400):
     # ids antiguos que se fusionaron en otra noticia, para que los enlaces viejos sigan funcionando
     merged = {str(r["id"]): r["merged_into"] for r in conn.execute(
         "SELECT id, merged_into FROM clusters WHERE status='merged' AND updated_at >= ?", (now - hours * 3600,))}
-    _write(os.path.join(out_dir, "stories.json"), {"generated_at": now, "stories": stories, "merged": merged})
+    payload = {"generated_at": now, "stories": stories, "merged": merged}
+    horo = conn.execute("SELECT v FROM kv WHERE k='horoscope'").fetchone()
+    if horo:
+        payload["horoscopo"] = json.loads(horo[0])
+    _write(os.path.join(out_dir, "stories.json"), payload)
     with_readers = [s["id"] for s in stories if s.get("readers")]
     log.info("Exportadas %d noticias; con «Qué dicen los lectores»: %s", len(stories),
              ", ".join(map(str, with_readers)) or "ninguna")
