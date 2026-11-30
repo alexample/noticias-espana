@@ -11,15 +11,8 @@
 <style>
   html, body { margin: 0; background: #000; color: #fff; height: 100%; }
   body { display: flex; flex-direction: column; align-items: center; font-family: -apple-system, Roboto, sans-serif; }
-  #tv { position: relative; margin-top: 8px; background: #000; touch-action: manipulation; }
-  #screen { position: relative; z-index: 1; }
-  #mosaic { position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; image-rendering: pixelated; }
-  .row { position: relative; white-space: pre; overflow: hidden; }
-  .s { display: inline-block; overflow: hidden; vertical-align: top; text-align: left;
-       font-family: "DejaVu Sans Mono", "Liberation Mono", "Courier New", monospace; font-weight: 700; }
-  .s[data-p] { cursor: pointer; }
-  .dh { display: inline-block; transform: scaleY(2); transform-origin: top left; }
-  .rule { position: absolute; left: 0; right: 0; top: 46%; height: 18%; }
+  #tv { margin-top: 8px; background: #000; touch-action: manipulation; }
+  #screen { display: block; image-rendering: pixelated; cursor: default; }
   #remote { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 14px 0 22px; width: min(92vw, 420px); }
   #remote button { font: 700 18px/1 -apple-system, Roboto, sans-serif; padding: 12px 0; border-radius: 12px; border: 0;
                    background: #222; color: #eee; cursor: pointer; }
@@ -33,7 +26,7 @@
 </style>
 </head>
 <body>
-<div id="tv"><div id="screen" aria-live="polite"></div><canvas id="mosaic" aria-hidden="true"></canvas></div>
+<div id="tv"><canvas id="screen" role="img" aria-label="Pantalla de teletexto"></canvas></div>
 <div id="remote">
   <button class="r" data-color="r">●</button><button class="g" data-color="g">●</button>
   <button class="y" data-color="y">●</button><button class="b" data-color="b">●</button>
@@ -111,67 +104,87 @@ const FONT = {
 };
 
 // ---------------------------------------------------------------- pantalla
-const screen = document.getElementById("screen"), canvas = document.getElementById("mosaic");
-let W = 12, H = 19;
-const esc = s => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+// Se dibuja como un teletexto real: celdas de 12x20 píxeles (480x500 en total) en un lienzo
+// pequeño que luego se amplía sin suavizar. Así no depende de las letras de cada móvil y
+// la rejilla siempre cuadra.
+const CW = 12, CH = 20, SW = CW * COLS, SH = CH * ROWS;
+const FONT_STACK = '"DejaVu Sans Mono", "Roboto Mono", "Menlo", "Consolas", "Roboto", "Arial", "Helvetica", sans-serif';
+const off = document.createElement("canvas");
+off.width = SW; off.height = SH;
+const octx = off.getContext("2d");
+const view = document.getElementById("screen");
+let cssW = SW, scale = 1, current = null;
 
 function measure() {
-  const maxW = Math.min(window.innerWidth - 8, 720);
-  const maxH = window.innerHeight - 250;
-  W = Math.max(7, Math.floor(Math.min(maxW / COLS, maxH / (ROWS * 1.6))));
-  H = Math.round(W * 1.6);
-  document.getElementById("tv").style.width = W * COLS + "px";
+  const avail = Math.min(window.innerWidth - 8, 760, (window.innerHeight - 220) * SW / SH);
+  cssW = Math.max(280, Math.floor(avail));
+  scale = Math.max(1, Math.round(cssW * (window.devicePixelRatio || 1) / SW));
+  view.width = SW * scale; view.height = SH * scale;
+  view.style.width = cssW + "px"; view.style.height = Math.round(cssW * SH / SW) + "px";
+  document.getElementById("tv").style.width = cssW + "px";
 }
 
-function rowHTML(page, r) {
-  const a = page.attr[r];
-  if (a && a.rule) {
-    return `<div class="row" style="height:${H}px"><div class="rule" style="background:${COLOR[a.rule]}"></div></div>`;
-  }
-  const dh = a === "dh";
-  const cells = page.cells[r];
-  let html = "", x = 0;
-  while (x < COLS) {
-    const c0 = cells[x];
-    let y = x;
-    while (y < COLS && cells[y].fg === c0.fg && cells[y].bg === c0.bg && cells[y].l === c0.l) y++;
-    const text = cells.slice(x, y).map(c => c.ch).join("");
-    const style = `width:${(y - x) * W}px;height:${dh ? 2 * H : H}px;line-height:${H}px;font-size:${Math.round(W * 1.45)}px;` +
-                  `color:${COLOR[c0.fg]};background:${COLOR[c0.bg]}`;
-    const inner = dh ? `<span class="dh">${esc(text)}</span>` : esc(text);
-    html += `<span class="s" style="${style}"${c0.l ? ` data-p="${c0.l}"` : ""}>${inner}</span>`;
-    x = y;
-  }
-  return `<div class="row" style="height:${dh ? 2 * H : H}px">${html}</div>`;
+function drawChar(ch, x, y, color, dh) {
+  // como el generador de caracteres del teletexto: cada letra ocupa su celda entera,
+  // más alta que ancha y con trazo grueso
+  octx.fillStyle = color;
+  const w = octx.measureText(ch).width || 1;
+  const sx = Math.min(1.45, Math.max(0.7, (CW - 1) / w));
+  const sy = dh ? 2.6 : 1.3;
+  octx.save();
+  octx.translate(x + (CW - w * sx) / 2, y + (dh ? 2 * CH - 6 : CH - 4));
+  octx.scale(sx, sy);
+  octx.fillText(ch, 0, 0);
+  octx.restore();
 }
 
 function render(page) {
-  let html = "";
+  current = page;
+  octx.fillStyle = COLOR.k;
+  octx.fillRect(0, 0, SW, SH);
+  octx.font = `bold 14px ${FONT_STACK}`;
+  octx.textBaseline = "alphabetic";
   for (let r = 0; r < ROWS; r++) {
-    if (r > 0 && page.attr[r - 1] === "dh") continue;   // ocupada por la fila de doble altura
-    html += rowHTML(page, r);
+    if (r > 0 && page.attr[r - 1] === "dh") continue;      // ocupada por la fila de doble altura
+    const a = page.attr[r], dh = a === "dh", y = r * CH, h = dh ? 2 * CH : CH;
+    if (a && a.rule) { octx.fillStyle = COLOR[a.rule]; octx.fillRect(0, y + 8, SW, 4); continue; }
+    page.cells[r].forEach((c, x) => { if (c.bg !== "k") { octx.fillStyle = COLOR[c.bg]; octx.fillRect(x * CW, y, CW, h); } });
+    page.cells[r].forEach((c, x) => { if (c.ch !== " ") drawChar(c.ch, x * CW, y, COLOR[c.fg], dh); });
   }
-  screen.innerHTML = html;
   drawMosaic(page.mosaic);
+  const vctx = view.getContext("2d");
+  vctx.imageSmoothingEnabled = false;                      // píxeles gordos, como en la tele
+  vctx.drawImage(off, 0, 0, view.width, view.height);
 }
 
 function drawMosaic(m) {
-  canvas.width = W * COLS; canvas.height = H * ROWS;
-  canvas.style.width = canvas.width + "px"; canvas.style.height = canvas.height + "px";
-  const ctx = canvas.getContext("2d");
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
   if (!m) return;
-  const pw = W / 2, ph = H / 3;                          // píxel de mosaico: 2x3 por celda
+  const pw = CW / 2, ph = CH / 3;                          // píxel de mosaico: 2x3 por celda
   const text = m.text.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase();
   const totalPx = text.length * 6 - 1, boxPx = m.cols * 2;
-  let x0 = m.col * W + Math.max(0, Math.floor((boxPx - totalPx) / 2)) * pw;
-  const y0 = m.row * H + ph;                             // 9 filas de píxeles: 1 de margen + 7 de letra
-  ctx.fillStyle = COLOR[m.color || "r"];
+  let x0 = m.col * CW + Math.max(0, Math.floor((boxPx - totalPx) / 2)) * pw;
+  const y0 = m.row * CH + ph;
+  octx.fillStyle = COLOR[m.color || "r"];
   for (const ch of text) {
     const g = FONT[ch] || FONT[" "];
-    for (let i = 0; i < 35; i++) if (g[i] === "1") ctx.fillRect(Math.round(x0 + (i % 5) * pw), Math.round(y0 + Math.floor(i / 5) * ph), Math.ceil(pw), Math.ceil(ph));
+    for (let i = 0; i < 35; i++) if (g[i] === "1") octx.fillRect(Math.round(x0 + (i % 5) * pw), Math.round(y0 + Math.floor(i / 5) * ph), Math.ceil(pw), Math.ceil(ph));
     x0 += 6 * pw;
   }
+}
+
+// celda bajo el dedo o el ratón -> página enlazada
+function linkAt(e) {
+  if (!current) return null;
+  const rect = view.getBoundingClientRect();
+  const col = Math.floor((e.clientX - rect.left) / rect.width * COLS);
+  let row = Math.floor((e.clientY - rect.top) / rect.height * ROWS);
+  if (row > 0 && current.attr[row - 1] === "dh") row -= 1;
+  if (row < 0 || row >= ROWS || col < 0 || col >= COLS) return null;
+  const cells = current.cells[row];
+  if (cells[col].l) return cells[col].l;
+  const withLink = cells.filter(c => c.l);                 // toda la línea de un titular es tocable
+  const links = new Set(withLink.map(c => c.l));
+  return links.size === 1 && row > 4 && row < 23 ? withLink[0].l : null;
 }
 
 // ---------------------------------------------------------------- elementos comunes
@@ -516,10 +529,8 @@ function typeDigit(d) {
   else { const page = built[state.sub]; header(page, state.current); render(page); }
 }
 
-screen.addEventListener("click", e => {
-  const el = e.target.closest("[data-p]");
-  if (el) go(+el.dataset.p);
-});
+view.addEventListener("click", e => { const l = linkAt(e); if (l) go(l); });
+view.addEventListener("mousemove", e => { view.style.cursor = linkAt(e) ? "pointer" : "default"; });
 document.getElementById("remote").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.d) return typeDigit(b.dataset.d);
@@ -546,7 +557,7 @@ window.addEventListener("hashchange", () => { const n = +location.hash.slice(1);
 window.addEventListener("resize", () => { measure(); if (built) render(built[state.sub]); });
 
 // reloj de la cabecera, como en la tele
-setInterval(() => { if (built) { const page = built[state.sub]; header(page, state.current); screen.firstChild.outerHTML = rowHTML(page, 0); } }, 1000);
+setInterval(() => { if (built) { const page = built[state.sub]; header(page, state.current); render(page); } }, 1000);
 
 async function load() {
   try {
