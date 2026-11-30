@@ -13,6 +13,10 @@
   body { display: flex; flex-direction: column; align-items: center; font-family: -apple-system, Roboto, sans-serif; }
   #tv { margin-top: 8px; background: #000; touch-action: manipulation; }
   #screen { display: block; image-rendering: pixelated; cursor: default; }
+  #tv.crt { padding: 10px; border-radius: 26px; background: radial-gradient(ellipse at center, #1b1b1b 0%, #070707 100%);
+            box-shadow: inset 0 0 18px #000, 0 0 0 2px #222, 0 8px 30px rgba(0,0,0,.6); }
+  #tv.crt #screen { border-radius: 6% / 5%; image-rendering: auto;
+            filter: saturate(1.15) brightness(1.08) contrast(1.05) drop-shadow(0 0 3px rgba(255,255,255,.18)); }
   #remote { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 14px 0 22px; width: min(92vw, 420px); }
   #remote button { font: 700 18px/1 -apple-system, Roboto, sans-serif; padding: 12px 0; border-radius: 12px; border: 0;
                    background: #222; color: #eee; cursor: pointer; }
@@ -37,7 +41,7 @@
   <button data-act="prev" aria-label="Página anterior">◀ Pág</button><button data-act="subprev" aria-label="Subpágina anterior">▲ Sub</button>
   <button data-act="sub" aria-label="Subpágina siguiente">▼ Sub</button><button data-act="next" aria-label="Página siguiente">Pág ▶</button>
   <button data-act="index">100</button><button data-act="hold" id="holdbtn">HOLD</button>
-  <button data-act="keys" id="keysbtn">123</button><button data-act="home">⌂ Web</button>
+  <button data-act="keys" id="keysbtn">123</button><button data-act="crt" id="crtbtn">CRT</button>
   <div id="keypad" hidden>
     <button data-d="1">1</button><button data-d="2">2</button><button data-d="3">3</button>
     <button data-d="4">4</button><button data-d="5">5</button><button data-d="6">6</button>
@@ -45,7 +49,7 @@
     <button data-d="0" class="zero">0</button>
   </div>
 </div>
-<div id="help">Toca un titular o usa los colores · 123 para teclear una página · <a href="../">versión web</a></div>
+<div id="help">Toca un titular o usa los colores · 123 para teclear una página · CRT tele antigua (tecla C) · <a href="../">versión web</a></div>
 
 <script>
 "use strict";
@@ -124,14 +128,21 @@ off.width = SW; off.height = SH;
 const octx = off.getContext("2d");
 const view = document.getElementById("screen");
 let cssW = SW, scale = 1, current = null;
+// modo tele de tubo (CRT): curvatura, líneas de barrido y viñeta. Se recuerda en este navegador.
+let crt = true;
+try { crt = localStorage.getItem("tt-crt") !== "0"; } catch (e) {}
+const CRT_K = 0.035;                                          // cuánto se curva la imagen en los bordes
+const tmpA = document.createElement("canvas"), tmpB = document.createElement("canvas");
 
 function measure() {
-  const avail = Math.min(window.innerWidth - 8, 760, (window.innerHeight - 220) * SW / SH);
+  const pad = crt ? 20 : 0;
+  const avail = Math.min(window.innerWidth - 8 - pad, 760, (window.innerHeight - 220 - pad) * SW / SH);
   cssW = Math.max(280, Math.floor(avail));
   scale = Math.max(1, Math.round(cssW * (window.devicePixelRatio || 1) / SW));
   view.width = SW * scale; view.height = SH * scale;
   view.style.width = cssW + "px"; view.style.height = Math.round(cssW * SH / SW) + "px";
   document.getElementById("tv").style.width = cssW + "px";
+  document.getElementById("tv").classList.toggle("crt", crt);
 }
 
 // ---------------------------------------------------------------- letra de teletexto
@@ -203,8 +214,55 @@ function render(page) {
   drawMosaic(page.mosaic);
   drawBits(page.logo);
   const vctx = view.getContext("2d");
-  vctx.imageSmoothingEnabled = false;                      // píxeles gordos, como en la tele
-  vctx.drawImage(off, 0, 0, view.width, view.height);
+  if (!crt) {
+    vctx.imageSmoothingEnabled = false;                    // píxeles gordos, como en la tele
+    vctx.drawImage(off, 0, 0, view.width, view.height);
+    return;
+  }
+  drawCRT(vctx);
+}
+
+function drawCRT(vctx) {
+  const W = view.width, H = view.height;
+  for (const c of [tmpA, tmpB]) if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  // 1) imagen ampliada con líneas de barrido (una oscura por cada línea de la pantalla)
+  const a = tmpA.getContext("2d");
+  a.imageSmoothingEnabled = false;
+  a.drawImage(off, 0, 0, W, H);
+  a.fillStyle = "rgba(0,0,0,0.38)";
+  const lh = H / SH, dark = Math.max(1, Math.round(lh * 0.45));
+  for (let y = 0; y < SH; y++) a.fillRect(0, Math.round(y * lh + lh - dark), W, dark);
+  // 2) curvatura de tubo: primero se estrecha cada fila según su altura y luego cada columna según su posición
+  const b = tmpB.getContext("2d");
+  b.fillStyle = "#000"; b.fillRect(0, 0, W, H); b.imageSmoothingEnabled = true;
+  for (let y = 0; y < H; y++) {
+    const v = (y + 0.5) / H * 2 - 1, f = 1 - CRT_K * v * v, w = W * f;
+    b.drawImage(tmpA, 0, y, W, 1, (W - w) / 2, y, w, 1);
+  }
+  vctx.fillStyle = "#000"; vctx.fillRect(0, 0, W, H); vctx.imageSmoothingEnabled = true;
+  for (let x = 0; x < W; x++) {
+    const u = (x + 0.5) / W * 2 - 1, f = 1 - CRT_K * u * u, h = H * f;
+    vctx.drawImage(tmpB, x, 0, 1, H, x, (H - h) / 2, 1, h);
+  }
+  // 3) viñeta: los bordes del tubo brillan menos
+  const g = vctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
+  g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,0.55)");
+  vctx.fillStyle = g; vctx.fillRect(0, 0, W, H);
+}
+
+// punto de la pantalla (0..1) -> punto de la imagen sin curvar
+function uncurve(px, py) {
+  if (!crt) return [px, py];
+  const u2 = px * 2 - 1, v2 = py * 2 - 1;
+  const v = v2 / (1 - CRT_K * u2 * u2), u = u2 / (1 - CRT_K * v * v);
+  return [(u + 1) / 2, (v + 1) / 2];
+}
+
+function setCRT(on) {
+  crt = on;
+  try { localStorage.setItem("tt-crt", on ? "1" : "0"); } catch (e) {}
+  document.getElementById("crtbtn").classList.toggle("on", on);
+  measure(); if (built) render(built[state.sub]);
 }
 
 function drawBits(m) {
@@ -235,8 +293,9 @@ function drawMosaic(m) {
 function linkAt(e) {
   if (!current) return null;
   const rect = view.getBoundingClientRect();
-  const col = Math.floor((e.clientX - rect.left) / rect.width * COLS);
-  let row = Math.floor((e.clientY - rect.top) / rect.height * ROWS);
+  const [px, py] = uncurve((e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height);
+  const col = Math.floor(px * COLS);
+  let row = Math.floor(py * ROWS);
   if (row > 0 && current.attr[row - 1] === "dh") row -= 1;
   if (row < 0 || row >= ROWS || col < 0 || col >= COLS) return null;
   const cells = current.cells[row];
@@ -612,6 +671,7 @@ document.getElementById("remote").addEventListener("click", e => {
   if (act === "keys") { const k = document.getElementById("keypad"); k.hidden = !k.hidden; b.classList.toggle("on", !k.hidden); }
   if (act === "index") go(100);
   if (act === "home") location.href = "../";
+  if (act === "crt") setCRT(!crt);
   if (act === "hold") { state.hold = !state.hold; b.classList.toggle("on", state.hold); show(state.current, state.sub); }
 });
 document.addEventListener("keydown", e => {
@@ -619,7 +679,7 @@ document.addEventListener("keydown", e => {
   if (/^[0-9]$/.test(e.key)) return typeDigit(e.key);
   const map = { ArrowRight: () => go(nextPage(state.current)), ArrowLeft: () => go(prevPage(state.current)),
                 ArrowDown: () => show(state.current, state.sub + 1), ArrowUp: () => show(state.current, state.sub - 1),
-                r: 0, g: 1, y: 2, b: 3, h: () => document.querySelector('[data-act="hold"]').click() };
+                r: 0, g: 1, y: 2, b: 3, h: () => document.querySelector('[data-act="hold"]').click(), c: () => setCRT(!crt) };
   const a = map[e.key];
   if (typeof a === "function") { e.preventDefault(); a(); }
   else if (typeof a === "number" && state.fast[a]) go(state.fast[a]);
@@ -643,6 +703,7 @@ async function load() {
 }
 
 measure();
+document.getElementById("crtbtn").classList.toggle("on", crt);
 state.current = +location.hash.slice(1) || 100;
 load();
 setInterval(load, 120000);
