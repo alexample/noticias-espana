@@ -115,7 +115,7 @@ def write_share_pages(conn, pages_dir, site_url, days=7):
     rows = conn.execute(
         """SELECT c.id, c.status, c.merged_into, c.headline, c.lead, c.image, a.title AS rep_title, a.summary AS rep_summary
            FROM clusters c LEFT JOIN articles a ON a.id = c.rep_article_id
-           WHERE (c.status != 'merged' AND (c.n_sources >= 2 OR c.breaking_at IS NOT NULL) AND c.last_published >= ?)
+           WHERE (c.status NOT IN ('merged', 'stale') AND (c.n_sources >= 2 OR c.breaking_at IS NOT NULL) AND c.last_published >= ?)
               OR (c.status = 'merged' AND c.updated_at >= ?)""", (since, since)).fetchall()
     by_id = {r["id"]: r for r in rows}
     n = 0

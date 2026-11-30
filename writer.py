@@ -22,7 +22,7 @@ SYSTEM = (
     "medio. No reproduzcas frases literales de los medios salvo citas breves entre comillas."
 )
 
-PROMPT = """Estos son los artículos que distintos medios han publicado sobre la misma noticia, ordenados del más antiguo al más reciente:
+PROMPT = """Hoy es {hoy}. Estos son los artículos que distintos medios han publicado sobre la misma noticia, ordenados del más antiguo al más reciente:
 
 {sources}
 
@@ -32,7 +32,8 @@ Redacta la noticia. Si algún medio solo aporta el titular, redacta igualmente c
 - "etiqueta": el tema en 1-3 palabras, como lo rotularía una portada (p. ej. "DANA Valencia", "Presupuestos 2027", "Cumbre OTAN"). Sin verbos ni artículos.
 - "titular": máximo 14 palabras, informativo, sin clickbait.
 - "entradilla": 1-2 frases con lo esencial (qué, quién, cuándo, dónde).
-- "cuerpo": 2-4 párrafos breves separados por "\\n\\n". Incluye la evolución de la noticia si los artículos más recientes aportan novedades, y atribuye los datos al medio que los publica cuando sea relevante.{novedad}
+- "cuerpo": 2-4 párrafos breves separados por "\\n\\n". Incluye la evolución de la noticia si los artículos más recientes aportan novedades, y atribuye los datos al medio que los publica cuando sea relevante.
+- "vigente": true o false. Pon false solo si es una noticia caducada: los hechos ocurrieron hace más de 3 días o ya se publicaron entonces, y ningún artículo cuenta nada nuevo de las últimas 48 horas (por ejemplo, una pieza antigua que un medio ha vuelto a fechar, una efeméride sin actos hoy o un contenido atemporal como guías, recetas o listas). Las previas, los seguimientos con novedades y lo que pasa hoy son vigentes; ante la duda, true.{novedad}
 """
 
 NOVEDAD = """
@@ -139,7 +140,8 @@ def write_story(articles, foreign=None, previous=None):
     if previous and previous.get("headline"):
         at = datetime.fromtimestamp(previous["at"] or 0, tz=timezone.utc).strftime("%d/%m %H:%M UTC")
         novedad = NOVEDAD.format(at=at, headline=previous["headline"], lead=previous.get("lead") or "")
-    prompt = PROMPT.format(sources=_fmt_sources(picked) + _fmt_foreign(foreign), novedad=novedad)
+    hoy = datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC")
+    prompt = PROMPT.format(hoy=hoy, sources=_fmt_sources(picked) + _fmt_foreign(foreign), novedad=novedad)
     last_err = None
     for attempt in range(2):
         try:
@@ -154,6 +156,7 @@ def write_story(articles, foreign=None, previous=None):
                     "body": obj["cuerpo"].strip(), "tag": tag.strip().strip(".")[:40] or None,
                     "note": note.strip()[:300] or None,
                     "section": sec or None,
+                    "current": obj.get("vigente") is not False,
                     "tt": (tt if len(tt) <= 34 else None) or None}
         except Exception as e:
             last_err = e

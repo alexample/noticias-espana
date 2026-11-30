@@ -10,6 +10,7 @@ import json
 import logging
 import re
 import time
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 
 import config
@@ -50,12 +51,29 @@ def fetch_all(conn, fetcher):
     return results
 
 
+_URL_DATE = re.compile(r"(?<!\d)(20\d\d)[/-]?(0[1-9]|1[0-2])[/-]?(0[1-9]|[12]\d|3[01])(?:[0-2]\d[0-5]\d[0-5]\d)?(?!\d)")
+
+
+def url_date(url):
+    """Fecha que muchos medios ponen en la URL (/2026/11/30/, -20261130-...). None si no hay."""
+    m = _URL_DATE.search(url or "")
+    if not m:
+        return None
+    try:
+        return datetime(int(m[1]), int(m[2]), int(m[3]), tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return None
+
+
 def new_items(conn, results, now):
     cutoff = now - config.MAX_ARTICLE_AGE_H * 3600
     seen_urls, seen_keys, out = set(), set(), []
     for res in results:
         for it in res["items"]:
             pub = min(it["published"] or now, now)  # fechas futuras = ahora
+            udate = url_date(it["url"])
+            if udate and udate + 86400 < pub:    # el medio ha vuelto a fechar una pieza antigua
+                pub = udate + 86400
             if pub < cutoff:
                 continue
             key = (res["name"], title_key(it["title"]))
@@ -209,6 +227,15 @@ def write_pending(conn, now):
             previous = {"headline": row["headline"], "lead": row["lead"], "at": row["ai_written_at"]}
             story = writer.write_story(arts, foreign, previous if row["headline"] else None)
             written_at = time.time()
+            if config.AI_STALE_FILTER and not story.get("current", True) and not row["headline"] \
+                    and not conn.execute("SELECT 1 FROM telegram_posts WHERE cluster_id=? AND message_id IS NOT NULL",
+                                         (row["id"],)).fetchone():
+                # filtro de la IA: noticia caducada (pieza antigua re-fechada, contenido atemporal...)
+                conn.execute("UPDATE clusters SET status='stale', headline=?, ai_written_at=?, ai_sources_count=? "
+                             "WHERE id=?", (story["headline"], written_at, row["n_sources"], row["id"]))
+                conn.commit()
+                log.info("Descartada por caducada: %s · %s", row["id"], story["headline"])
+                continue
             conn.execute(
                 "INSERT INTO story_updates(cluster_id, at, headline, lead, note, n_sources) VALUES (?,?,?,?,?,?)",
                 (row["id"], written_at, story["headline"], story["lead"], story.get("note"), row["n_sources"]))
