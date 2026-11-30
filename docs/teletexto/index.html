@@ -158,6 +158,7 @@ function glyphCanvas(ch, color, dh) {
     if (A && D && !B && !C) { set(2 * x + 3, 2 * y + 1); set(2 * x + 2, 2 * y + 2); }
     if (B && C && !A && !D) { set(2 * x + 2, 2 * y + 1); set(2 * x + 3, 2 * y + 2); }
   }
+  if (ch === "─") { hi.fill(0); for (let x = 0; x < CW; x++) { set(x, 8); set(x, 9); } }   // raya continua de borde a borde
   const k = dh ? 2 : 1;
   c = document.createElement("canvas"); c.width = CW; c.height = CH * k;
   const g = c.getContext("2d"); g.fillStyle = color;
