@@ -20,6 +20,10 @@
   #remote .r { background: #d21f1f; color: #fff; } #remote .g { background: #18a518; color: #fff; }
   #remote .y { background: #e6cf00; color: #000; } #remote .b { background: #1d4fe0; color: #fff; }
   #remote .wide { grid-column: span 2; }
+  #remote button { font-size: 16px; }
+  #keypad { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  #keypad[hidden] { display: none; }
+  #keypad .zero { grid-column: 2; }
   #remote .on { background: #e6cf00; color: #000; }
   #help { color: #888; font-size: 12px; margin: -10px 0 18px; text-align: center; }
   #help a { color: #6ab3f3; }
@@ -28,14 +32,20 @@
 <body>
 <div id="tv"><canvas id="screen" role="img" aria-label="Pantalla de teletexto"></canvas></div>
 <div id="remote">
-  <button class="r" data-color="r">●</button><button class="g" data-color="g">●</button>
-  <button class="y" data-color="y">●</button><button class="b" data-color="b">●</button>
-  <button data-d="1">1</button><button data-d="2">2</button><button data-d="3">3</button><button data-act="prev">◀</button>
-  <button data-d="4">4</button><button data-d="5">5</button><button data-d="6">6</button><button data-act="next">▶</button>
-  <button data-d="7">7</button><button data-d="8">8</button><button data-d="9">9</button><button data-act="sub">⏭ Sub</button>
-  <button data-act="index">100</button><button data-d="0">0</button><button data-act="hold" id="holdbtn">HOLD</button><button data-act="home">⌂ Web</button>
+  <button class="r" data-color="r" aria-label="Rojo">●</button><button class="g" data-color="g" aria-label="Verde">●</button>
+  <button class="y" data-color="y" aria-label="Amarillo">●</button><button class="b" data-color="b" aria-label="Azul">●</button>
+  <button data-act="prev" aria-label="Página anterior">◀ Pág</button><button data-act="subprev" aria-label="Subpágina anterior">▲ Sub</button>
+  <button data-act="sub" aria-label="Subpágina siguiente">▼ Sub</button><button data-act="next" aria-label="Página siguiente">Pág ▶</button>
+  <button data-act="index">100</button><button data-act="hold" id="holdbtn">HOLD</button>
+  <button data-act="keys" id="keysbtn">123</button><button data-act="home">⌂ Web</button>
+  <div id="keypad" hidden>
+    <button data-d="1">1</button><button data-d="2">2</button><button data-d="3">3</button>
+    <button data-d="4">4</button><button data-d="5">5</button><button data-d="6">6</button>
+    <button data-d="7">7</button><button data-d="8">8</button><button data-d="9">9</button>
+    <button data-d="0" class="zero">0</button>
+  </div>
 </div>
-<div id="help">Teclea 3 cifras o toca un titular · ◀ ▶ páginas · ↑ ↓ subpáginas · <a href="../">versión web</a></div>
+<div id="help">Toca un titular o usa los colores · 123 para teclear una página · <a href="../">versión web</a></div>
 
 <script>
 "use strict";
@@ -152,9 +162,19 @@ function render(page) {
     page.cells[r].forEach((c, x) => { if (c.ch !== " ") drawChar(c.ch, x * CW, y, COLOR[c.fg], dh); });
   }
   drawMosaic(page.mosaic);
+  drawBits(page.logo);
   const vctx = view.getContext("2d");
   vctx.imageSmoothingEnabled = false;                      // píxeles gordos, como en la tele
   vctx.drawImage(off, 0, 0, view.width, view.height);
+}
+
+function drawBits(m) {
+  if (!m) return;
+  const pw = CW / 2, ph = CH / 3, x0 = m.col * CW, y0 = m.row * CH;
+  octx.fillStyle = COLOR[m.color || "w"];
+  m.bits.forEach((line, y) => [...line].forEach((b, x) => {
+    if (b === "1") octx.fillRect(Math.round(x0 + x * pw), Math.round(y0 + y * ph), Math.ceil(pw), Math.ceil(ph));
+  }));
 }
 
 function drawMosaic(m) {
@@ -200,11 +220,21 @@ function header(page, num) {
   page.put(0, 32, time, "y");
 }
 
+// logotipo dibujado con bloques de mosaico (2x3 por celda), como los logos de las cadenas
+const LOGO = [
+  "..............",
+  "............1.",
+  "...........11.",
+  "..1...1...11..",
+  "..11..11.11...",
+  "...11..111....",
+  "....11..1.....",
+  ".....1........",
+  "..............",
+];
 function logo(page) {
   for (let r = 1; r <= 3; r++) page.fill(r, "b", 1, 7);
-  page.put(1, 1, "  ✓✓  ", "c", "b");
-  page.put(2, 1, " Doble", "w", "b");
-  page.put(3, 1, " Check", "w", "b");
+  page.logo = { bits: LOGO, row: 1, col: 1, color: "w" };
   page.link(1, 100, 1, 7); page.link(2, 100, 1, 7); page.link(3, 100, 1, 7);
 }
 
@@ -539,6 +569,8 @@ document.getElementById("remote").addEventListener("click", e => {
   if (act === "next") go(nextPage(state.current));
   if (act === "prev") go(prevPage(state.current));
   if (act === "sub") show(state.current, state.sub + 1);
+  if (act === "subprev") show(state.current, state.sub - 1);
+  if (act === "keys") { const k = document.getElementById("keypad"); k.hidden = !k.hidden; b.classList.toggle("on", !k.hidden); }
   if (act === "index") go(100);
   if (act === "home") location.href = "../";
   if (act === "hold") { state.hold = !state.hold; b.classList.toggle("on", state.hold); show(state.current, state.sub); }
