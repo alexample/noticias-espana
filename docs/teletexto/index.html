@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>DobleCheck · Teletexto</title>
+<meta name="description" content="Las noticias de todos los medios en formato teletexto: 40 columnas, páginas de tres cifras y ✓✓ cuando varios medios las confirman.">
+<meta property="og:title" content="DobleCheck · Teletexto">
+<meta property="og:image" content="../og.png">
+<meta name="theme-color" content="#000000">
+<style>
+  html, body { margin: 0; background: #000; color: #fff; height: 100%; }
+  body { display: flex; flex-direction: column; align-items: center; font-family: -apple-system, Roboto, sans-serif; }
+  #tv { position: relative; margin-top: 8px; background: #000; touch-action: manipulation; }
+  #screen { position: relative; z-index: 1; }
+  #mosaic { position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; image-rendering: pixelated; }
+  .row { position: relative; white-space: pre; overflow: hidden; }
+  .s { display: inline-block; overflow: hidden; vertical-align: top; text-align: left;
+       font-family: "DejaVu Sans Mono", "Liberation Mono", "Courier New", monospace; font-weight: 700; }
+  .s[data-p] { cursor: pointer; }
+  .dh { display: inline-block; transform: scaleY(2); transform-origin: top left; }
+  .rule { position: absolute; left: 0; right: 0; top: 46%; height: 18%; }
+  #remote { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 14px 0 22px; width: min(92vw, 420px); }
+  #remote button { font: 700 18px/1 -apple-system, Roboto, sans-serif; padding: 12px 0; border-radius: 12px; border: 0;
+                   background: #222; color: #eee; cursor: pointer; }
+  #remote button:active { transform: scale(.96); }
+  #remote .r { background: #d21f1f; color: #fff; } #remote .g { background: #18a518; color: #fff; }
+  #remote .y { background: #e6cf00; color: #000; } #remote .b { background: #1d4fe0; color: #fff; }
+  #remote .wide { grid-column: span 2; }
+  #remote .on { background: #e6cf00; color: #000; }
+  #help { color: #888; font-size: 12px; margin: -10px 0 18px; text-align: center; }
+  #help a { color: #6ab3f3; }
+</style>
+</head>
+<body>
+<div id="tv"><div id="screen" aria-live="polite"></div><canvas id="mosaic" aria-hidden="true"></canvas></div>
+<div id="remote">
+  <button class="r" data-color="r">●</button><button class="g" data-color="g">●</button>
+  <button class="y" data-color="y">●</button><button class="b" data-color="b">●</button>
+  <button data-d="1">1</button><button data-d="2">2</button><button data-d="3">3</button><button data-act="prev">◀</button>
+  <button data-d="4">4</button><button data-d="5">5</button><button data-d="6">6</button><button data-act="next">▶</button>
+  <button data-d="7">7</button><button data-d="8">8</button><button data-d="9">9</button><button data-act="sub">⏭ Sub</button>
+  <button data-act="index">100</button><button data-d="0">0</button><button data-act="hold" id="holdbtn">HOLD</button><button data-act="home">⌂ Web</button>
+</div>
+<div id="help">Teclea 3 cifras o toca un titular · ◀ ▶ páginas · ↑ ↓ subpáginas · <a href="../">versión web</a></div>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- formato teletexto
+const COLS = 40, ROWS = 25;
+const COLOR = { k: "#000000", r: "#ff2b2b", g: "#25e325", y: "#ffee33", b: "#2a3cff", m: "#ff3dff", c: "#2ee6e6", w: "#ffffff" };
+const DAYS = ["D", "L", "M", "X", "J", "V", "S"];
+const MONTHS = ["ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV", "DIC"];
+const ROTATE_MS = 12000;
+
+class Page {
+  constructor() {
+    this.cells = Array.from({ length: ROWS }, () => Array.from({ length: COLS }, () => ({ ch: " ", fg: "w", bg: "k", l: null })));
+    this.attr = Array(ROWS).fill(null);   // "dh" (doble altura) o {rule: color}
+    this.mosaic = null;                   // título grande con letras de mosaico
+  }
+  put(r, c, text, fg = "w", bg = null, link = null) {
+    if (r < 0 || r >= ROWS) return this;
+    [...String(text)].forEach((ch, i) => {
+      const x = c + i;
+      if (x < 0 || x >= COLS) return;
+      const cell = this.cells[r][x];
+      cell.ch = ch; cell.fg = fg;
+      if (bg) cell.bg = bg;
+      if (link) cell.l = link;
+    });
+    return this;
+  }
+  fill(r, bg, from = 0, to = COLS) { for (let x = from; x < to; x++) this.cells[r][x].bg = bg; return this; }
+  link(r, page, from = 0, to = COLS) { for (let x = from; x < to; x++) this.cells[r][x].l = page; return this; }
+}
+
+// texto en líneas de N columnas, por palabras
+function wrap(text, width) {
+  const out = [];
+  for (const para of String(text || "").split(/\n+/)) {
+    let line = "";
+    for (let w of para.split(/\s+/).filter(Boolean)) {
+      while (w.length > width) { if (line) { out.push(line); line = ""; } out.push(w.slice(0, width)); w = w.slice(width); }
+      if (!line) line = w;
+      else if (line.length + 1 + w.length <= width) line += " " + w;
+      else { out.push(line); line = w; }
+    }
+    if (line) out.push(line);
+  }
+  return out;
+}
+const fit = (t, n) => { t = String(t || ""); return t.length <= n ? t : t.slice(0, n - 1).replace(/\s+\S*$/, "") || t.slice(0, n); };
+const dotted = (title, num, width = 39) => {
+  const n = String(num), t = fit(title, width - n.length - 1);
+  return t + ".".repeat(Math.max(1, width - t.length - n.length)) + n;
+};
+const hhmm = ts => { const d = new Date(ts * 1000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+
+// letras de mosaico (5x7 píxeles) para los títulos grandes, como en el teletexto
+const FONT = {
+  A: "01110100011000111111100011000110001", B: "11110100011000111110100011000111110", C: "01110100011000010000100001000101110",
+  D: "11110100011000110001100011000111110", E: "11111100001000011110100001000011111", F: "11111100001000011110100001000010000",
+  G: "01110100011000010111100011000101111", H: "10001100011000111111100011000110001", I: "01110001000010000100001000010001110",
+  J: "00111000100001000010000101001001100", K: "10001100101010011000101001001010001", L: "10000100001000010000100001000011111",
+  M: "10001110111010110101100011000110001", N: "10001100011100110101100111000110001", O: "01110100011000110001100011000101110",
+  P: "11110100011000111110100001000010000", Q: "01110100011000110001101011001001101", R: "11110100011000111110101001001010001",
+  S: "01111100001000001110000010000111110", T: "11111001000010000100001000010000100", U: "10001100011000110001100011000101110",
+  V: "10001100011000110001100010101000100", W: "10001100011000110101101011010101010", X: "10001100010101000100010101000110001",
+  Y: "10001100010101000100001000010000100", Z: "11111000010001000100010001000011111", " ": "00000000000000000000000000000000000",
+};
+
+// ---------------------------------------------------------------- pantalla
+const screen = document.getElementById("screen"), canvas = document.getElementById("mosaic");
+let W = 12, H = 19;
+const esc = s => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function measure() {
+  const maxW = Math.min(window.innerWidth - 8, 720);
+  const maxH = window.innerHeight - 250;
+  W = Math.max(7, Math.floor(Math.min(maxW / COLS, maxH / (ROWS * 1.6))));
+  H = Math.round(W * 1.6);
+  document.getElementById("tv").style.width = W * COLS + "px";
+}
+
+function rowHTML(page, r) {
+  const a = page.attr[r];
+  if (a && a.rule) {
+    return `<div class="row" style="height:${H}px"><div class="rule" style="background:${COLOR[a.rule]}"></div></div>`;
+  }
+  const dh = a === "dh";
+  const cells = page.cells[r];
+  let html = "", x = 0;
+  while (x < COLS) {
+    const c0 = cells[x];
+    let y = x;
+    while (y < COLS && cells[y].fg === c0.fg && cells[y].bg === c0.bg && cells[y].l === c0.l) y++;
+    const text = cells.slice(x, y).map(c => c.ch).join("");
+    const style = `width:${(y - x) * W}px;height:${dh ? 2 * H : H}px;line-height:${H}px;font-size:${Math.round(W * 1.45)}px;` +
+                  `color:${COLOR[c0.fg]};background:${COLOR[c0.bg]}`;
+    const inner = dh ? `<span class="dh">${esc(text)}</span>` : esc(text);
+    html += `<span class="s" style="${style}"${c0.l ? ` data-p="${c0.l}"` : ""}>${inner}</span>`;
+    x = y;
+  }
+  return `<div class="row" style="height:${dh ? 2 * H : H}px">${html}</div>`;
+}
+
+function render(page) {
+  let html = "";
+  for (let r = 0; r < ROWS; r++) {
+    if (r > 0 && page.attr[r - 1] === "dh") continue;   // ocupada por la fila de doble altura
+    html += rowHTML(page, r);
+  }
+  screen.innerHTML = html;
+  drawMosaic(page.mosaic);
+}
+
+function drawMosaic(m) {
+  canvas.width = W * COLS; canvas.height = H * ROWS;
+  canvas.style.width = canvas.width + "px"; canvas.style.height = canvas.height + "px";
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!m) return;
+  const pw = W / 2, ph = H / 3;                          // píxel de mosaico: 2x3 por celda
+  const text = m.text.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase();
+  const totalPx = text.length * 6 - 1, boxPx = m.cols * 2;
+  let x0 = m.col * W + Math.max(0, Math.floor((boxPx - totalPx) / 2)) * pw;
+  const y0 = m.row * H + ph;                             // 9 filas de píxeles: 1 de margen + 7 de letra
+  ctx.fillStyle = COLOR[m.color || "r"];
+  for (const ch of text) {
+    const g = FONT[ch] || FONT[" "];
+    for (let i = 0; i < 35; i++) if (g[i] === "1") ctx.fillRect(Math.round(x0 + (i % 5) * pw), Math.round(y0 + Math.floor(i / 5) * ph), Math.ceil(pw), Math.ceil(ph));
+    x0 += 6 * pw;
+  }
+}
+
+// ---------------------------------------------------------------- elementos comunes
+function header(page, num) {
+  const d = new Date();
+  const date = `${DAYS[d.getDay()]}-${String(d.getDate()).padStart(2, "0")}-${MONTHS[d.getMonth()]}`;
+  const time = d.toTimeString().slice(0, 8);
+  const typed = (state.typed + "___").slice(0, 3);
+  page.put(0, 0, " ".repeat(COLS), "w", "k");
+  page.put(0, 0, state.typed ? `P${typed}` : `${num}.${String(state.sub).padStart(2, "0")}`, "g");
+  page.put(0, 7, `${num} DOBLECHECK`, "w");
+  page.put(0, 22, date, "w");
+  page.put(0, 32, time, "y");
+}
+
+function logo(page) {
+  for (let r = 1; r <= 3; r++) page.fill(r, "b", 1, 7);
+  page.put(1, 1, "  ✓✓  ", "c", "b");
+  page.put(2, 1, " Doble", "w", "b");
+  page.put(3, 1, " Check", "w", "b");
+  page.link(1, 100, 1, 7); page.link(2, 100, 1, 7); page.link(3, 100, 1, 7);
+}
+
+function bigTitle(page, text, color = "r") {
+  logo(page);
+  page.mosaic = { text, row: 1, col: 8, cols: 31, color };
+}
+
+function fastext(page, links) {
+  const labels = [["r", 0], ["g", 10], ["y", 20], ["c", 30]];
+  links.forEach((lk, i) => {
+    if (!lk) return;
+    const [color, col] = labels[i];
+    page.put(24, col, fit(lk[0], 9), color, null, lk[1]);
+  });
+  state.fast = links.map(l => (l ? l[1] : null));
+}
+
+function bar(page, r, text, fg = "w", bg = "b", link = null) {
+  page.fill(r, bg).put(r, 1, fit(text, 38), fg, bg, link);
+  if (link) page.link(r, link);
+}
+
+// ---------------------------------------------------------------- páginas a partir de los datos
+const SECTIONS = [
+  { key: "ahora", mos: "AHORA", label: "Última hora y en desarrollo", base: 102 },
+  { key: "nacional", mos: "NACIONAL", label: "Nacional", base: 120 },
+  { key: "internacional", mos: "MUNDO", label: "Internacional", base: 140 },
+  { key: "economia", mos: "ECONOMIA", label: "Economía", base: 160 },
+  { key: "sociedad", mos: "SOCIEDAD", label: "Sociedad y cultura", base: 180 },
+  { key: "deportes", mos: "DEPORTES", label: "Deportes", base: 200 },
+  { key: "ciencia", mos: "CIENCIA", label: "Ciencia y tecnología", base: 220 },
+];
+const state = { data: null, pages: {}, current: 100, sub: 0, typed: "", hold: false, fast: [], timer: null };
+
+function buildPages(data) {
+  const pages = {}, storyPage = new Map(), now = Date.now() / 1000;
+  const stories = data.stories || [];
+  const lists = {};
+
+  // AHORA: última hora de las últimas 6 h y noticias «en desarrollo», como en la web
+  const breaking = stories.filter(s => s.breaking && now - s.last_published < 6 * 3600)
+    .sort((a, b) => b.last_published - a.last_published);
+  const hot = stories.filter(s => !s.breaking && s.n_sources >= 2 && (s.recent_articles || 0) >= 2)
+    .sort((a, b) => (b.recent_sources - a.recent_sources) || (b.recent_articles - a.recent_articles) || (b.relevance - a.relevance));
+  lists.ahora = [...breaking, ...hot].slice(0, 16);
+  for (const sec of SECTIONS.slice(1)) {
+    lists[sec.key] = stories.filter(s => (s.section || "sociedad") === sec.key && (s.n_sources >= 2 || s.breaking)).slice(0, 14);
+  }
+  // número de página de cada noticia (la primera sección en la que aparece)
+  for (const sec of SECTIONS) {
+    lists[sec.key].forEach((s, i) => { if (!storyPage.has(s.id)) storyPage.set(s.id, sec.base + 1 + i); });
+  }
+  const secOf = id => SECTIONS.find(sec => lists[sec.key].some(s => s.id === id)) || SECTIONS[4];
+
+  // páginas de noticia
+  for (const sec of SECTIONS) {
+    for (const s of lists[sec.key]) {
+      const num = storyPage.get(s.id);
+      if (pages[num]) continue;
+      pages[num] = () => storyPages(s, num, secOf(s.id));
+    }
+  }
+  // índices de sección
+  for (const sec of SECTIONS) pages[sec.base] = () => [sectionPage(sec, lists[sec.key], storyPage)];
+
+  pages[100] = () => [indexPage(data, lists)];
+  pages[101] = () => [frontPage(lists, storyPage)];
+  pages[300] = () => readersPages(stories, storyPage);
+  pages[400] = () => foreignPages(stories, storyPage);
+  pages[500] = () => pressPages(stories);
+  pages[700] = () => helpPages();
+  return pages;
+}
+
+function indexPage(data, lists) {
+  const p = new Page();
+  bigTitle(p, "INDICE");
+  const entries = [
+    ["Portada", 101], ...SECTIONS.map(s => [s.label, s.base]),
+    ["Qué dicen los lectores", 300], ["Eco en la prensa extranjera", 400],
+    ["Titulares de cada medio", 500], ["Cómo funciona DobleCheck", 700],
+  ];
+  let r = 5;
+  for (const [label, num] of entries) { p.put(r, 1, dotted(label, num, 38), "c", null, num); r++; }
+  r++;
+  p.put(r++, 1, "✓  publicada por un medio", "y");
+  p.put(r++, 1, "✓✓ confirmada por varios medios", "g");
+  const n = (data.stories || []).filter(s => s.n_sources >= 2).length;
+  p.put(22, 1, fit(`${n} noticias confirmadas · act. ${hhmm(data.generated_at)}`, 38), "w");
+  bar(p, 23, "Noticias de todos los medios", "w", "r");
+  fastext(p, [["Portada", 101], ["Ahora", 102], ["Lectores", 300], ["Ayuda", 700]]);
+  return p;
+}
+
+function frontPage(lists, storyPage) {
+  const p = new Page();
+  bigTitle(p, "PORTADA");
+  // secciones con noticias, la de más peso primero (AHORA siempre arriba si tiene)
+  const secs = SECTIONS.filter(s => lists[s.key].length)
+    .sort((a, b) => (a.key === "ahora" ? -1 : b.key === "ahora" ? 1 : (lists[b.key][0].relevance - lists[a.key][0].relevance)));
+  let r = 5;
+  const shown = new Set();
+  for (const sec of secs) {
+    const picks = lists[sec.key].filter(s => !shown.has(s.id)).slice(0, 2);   // sin repetir noticias
+    if (!picks.length) continue;
+    if (r > 15) break;   // caben 3 bloques
+    bar(p, r++, sec.label.toUpperCase(), "w", "b", sec.base);
+    for (const s of picks) {
+      shown.add(s.id);
+      if (r > 19) break;
+      const num = storyPage.get(s.id);
+      p.attr[r] = "dh";
+      p.put(r, 1, dotted(s.tt || s.headline, num, 38), s.breaking ? "y" : "w", null, num);
+      r += 2;
+    }
+  }
+  p.fill(21, "w").put(21, 1, dotted("Titulares de cada medio", 500, 38), "r", "w", 500);
+  bar(p, 22, "Más noticias: índice 100", "w", "r", 100);
+  fastext(p, [["Índice", 100], ["Ahora", 102], ["Nacional", 120], ["Mundo", 140]]);
+  return p;
+}
+
+function sectionPage(sec, list, storyPage) {
+  const p = new Page();
+  bigTitle(p, sec.mos);
+  let r = 5;
+  if (!list.length) p.put(6, 1, "Sin noticias en esta sección ahora.", "w");
+  for (const s of list) {
+    if (r > 21) break;
+    const num = storyPage.get(s.id);
+    const mark = s.n_sources >= 2 ? "" : "✓";
+    p.put(r, 1, dotted((mark ? mark + " " : "") + (s.tt || s.headline), num, 38), s.breaking ? "y" : "c", null, num);
+    r++;
+  }
+  bar(p, 23, sec.label, "w", "r");
+  const i = SECTIONS.indexOf(sec), next = SECTIONS[(i + 1) % SECTIONS.length], prev = SECTIONS[(i + SECTIONS.length - 1) % SECTIONS.length];
+  fastext(p, [["Índice", 100], [prev.mos.slice(0, 1) + prev.mos.slice(1).toLowerCase(), prev.base],
+              ["Portada", 101], [next.mos.slice(0, 1) + next.mos.slice(1).toLowerCase(), next.base]]);
+  return p;
+}
+
+function storyPages(s, num, sec) {
+  // contenido en líneas de 39 columnas: entradilla, cuerpo, fuentes, lectores, prensa extranjera
+  const lines = [];
+  const para = (text, fg = "w") => { if (lines.length) lines.push(["", "w"]); wrap(text, 39).forEach(l => lines.push([l, fg])); };
+  if (s.lead) para(s.lead, "w");
+  for (const b of String(s.body || "").split(/\n{2,}/).filter(Boolean)) para(b, "w");
+  para((s.n_sources >= 2 ? `FUENTES (✓✓ ${s.n_sources} medios): ` : "FUENTE (✓ pendiente de confirmar): ") + s.sources.join(", "), "g");
+  if (s.readers && s.readers.summary) {
+    lines.push(["", "w"]); lines.push(["QUÉ DICEN LOS LECTORES", "m"]);
+    wrap(s.readers.summary, 39).forEach(l => lines.push([l, "w"]));
+    lines.push([fit(`Resumen IA de ${s.readers.count} comentarios`, 39), "g"]);
+  }
+  if ((s.intl || []).length) para("Prensa extranjera: " + s.intl.map(c => c.name).join(", ") + ". Pág. 400", "y");
+
+  const title = wrap((s.headline || "").toUpperCase(), 32).slice(0, 3);
+  const ruleRow = Math.max(4, 2 + title.length);
+  const first = ruleRow + 1, last = 21, cap = last - first + 1;
+  const chunks = [];
+  let i = 0;
+  while (i < lines.length) {
+    let chunk = lines.slice(i, i + cap);
+    while (chunk.length && !chunk[0][0]) { i++; chunk = lines.slice(i, i + cap); }   // sin líneas en blanco arriba
+    if (!chunk.length) break;
+    chunks.push(chunk); i += cap;
+  }
+  if (!chunks.length) chunks.push([["", "w"]]);
+
+  return chunks.map((chunk, k) => {
+    const p = new Page();
+    logo(p);
+    const label = (sec.key === "ahora" ? (s.breaking ? "ÚLTIMA HORA" : "EN DESARROLLO") : sec.label.toUpperCase());
+    const side = Math.max(1, Math.floor((32 - label.length - 2) / 2));
+    p.put(1, 8, "─".repeat(side) + " " + label + " " + "─".repeat(32 - side - label.length - 2), "r", null, sec.base);
+    title.forEach((l, j) => p.put(2 + j, 8, l, "c"));
+    p.attr[ruleRow] = { rule: "r" };
+    chunk.forEach(([text, fg], j) => p.put(first + j, 1, text, fg));
+    p.put(22, 1, s.n_sources >= 2 ? `✓✓ Confirmada por ${s.n_sources} medios` : "✓ Un medio · pendiente de confirmar",
+          s.n_sources >= 2 ? "g" : "y");
+    if (chunks.length > 1) p.put(22, 35, `${k + 1}/${chunks.length}`.padStart(4), "w");
+    bar(p, 23, `Más en DobleCheck`, "w", "r");
+    p.put(23, 31, `${hhmm(s.last_published)} h.`, "w", "r");
+    fastext(p, [["Índice", 100], [sec.mos.slice(0, 1) + sec.mos.slice(1).toLowerCase(), sec.base],
+                ["Lectores", 300], ["Siguiente", nextPage(num)]]);
+    return p;
+  });
+}
+
+function readersPages(stories, storyPage) {
+  const list = stories.filter(s => s.readers && s.readers.summary && storyPage.has(s.id))
+    .sort((a, b) => (b.readers.count || 0) - (a.readers.count || 0)).slice(0, 12);
+  if (!list.length) return [emptyPage("LECTORES", "Aún no hay resúmenes de comentarios.")];
+  return list.map((s, k) => {
+    const p = new Page();
+    bigTitle(p, "LECTORES", "m");
+    let r = 5;
+    wrap(s.tt || s.headline, 39).slice(0, 2).forEach(l => p.put(r++, 1, l, "c", null, storyPage.get(s.id)));
+    const where = (s.readers.platforms || ["YouTube"]).join(" y ");
+    p.put(r++, 1, fit(`${s.readers.count} comentarios en ${where}`, 39), "y");
+    r++;
+    wrap(s.readers.summary, 39).slice(0, 12).forEach(l => p.put(r++, 1, l, "w"));
+    p.put(20, 1, dotted("Noticia completa", storyPage.get(s.id), 38), "c", null, storyPage.get(s.id));
+    p.put(21, 1, "Resumen automático. No opina DobleCheck.", "g");
+    if (list.length > 1) p.put(22, 35, `${k + 1}/${list.length}`.padStart(4), "w");
+    bar(p, 23, "Qué dicen los lectores", "w", "r");
+    fastext(p, [["Índice", 100], ["Portada", 101], ["Ahora", 102], ["Extranjero", 400]]);
+    return p;
+  });
+}
+
+function foreignPages(stories, storyPage) {
+  const list = stories.filter(s => (s.intl || []).length && storyPage.has(s.id)).slice(0, 10);
+  if (!list.length) return [emptyPage("EXTRANJERO", "Ninguna noticia con eco fuera ahora.")];
+  return list.map((s, k) => {
+    const p = new Page();
+    bigTitle(p, "EXTRANJERO", "y");
+    let r = 5;
+    wrap(s.tt || s.headline, 39).slice(0, 2).forEach(l => p.put(r++, 1, l, "c", null, storyPage.get(s.id)));
+    for (const c of s.intl) {
+      if (r > 17) break;   // hace falta sitio para el país y al menos un titular
+      r++;
+      p.put(r++, 1, c.name.toUpperCase(), "y");
+      for (const a of c.articles.slice(0, 3)) {
+        if (r > 20) break;
+        p.put(r++, 1, fit(a.source, 39), "m");
+        wrap(a.title, 39).slice(0, 2).forEach(l => { if (r <= 20) p.put(r++, 1, l, "w"); });
+      }
+    }
+    if (list.length > 1) p.put(22, 35, `${k + 1}/${list.length}`.padStart(4), "w");
+    bar(p, 23, "Eco en la prensa extranjera", "w", "r");
+    fastext(p, [["Índice", 100], ["Mundo", 140], ["Lectores", 300], ["Medios", 500]]);
+    return p;
+  });
+}
+
+function pressPages(stories) {
+  const latest = new Map();
+  for (const s of stories) for (const a of s.articles || []) {
+    const cur = latest.get(a.source);
+    if (!cur || a.published_at > cur.published_at) latest.set(a.source, a);
+  }
+  const media = [...latest.values()].sort((a, b) => a.source.localeCompare(b.source, "es"));
+  const per = 4, pages = [];
+  for (let i = 0; i < media.length; i += per) {
+    const p = new Page();
+    bigTitle(p, "PRENSA", "c");
+    let r = 5;
+    for (const a of media.slice(i, i + per)) {
+      p.put(r++, 1, fit(a.source.toUpperCase(), 30), "y");
+      p.put(r - 1, 33, hhmm(a.published_at), "w");
+      wrap(a.title, 39).slice(0, 2).forEach(l => p.put(r++, 1, l, "w"));
+      r++;
+    }
+    if (media.length > per) p.put(22, 35, `${pages.length + 1}/${Math.ceil(media.length / per)}`.padStart(4), "w");
+    bar(p, 23, "Último titular de cada medio", "w", "r");
+    fastext(p, [["Índice", 100], ["Portada", 101], ["Ahora", 102], ["Ayuda", 700]]);
+    pages.push(p);
+  }
+  return pages.length ? pages : [emptyPage("PRENSA", "Sin titulares todavía.")];
+}
+
+function helpPages() {
+  const texts = [
+    "DobleCheck junta lo que publican todos los medios españoles sobre una misma noticia, sin IA, y la IA solo la redacta.",
+    "✓ Un medio: publicada, pendiente de confirmar.  ✓✓ Varios medios la confirman.",
+    "AHORA (102): última hora y noticias que más se mueven. Secciones en 120, 140, 160, 180, 200 y 220.",
+    "Teclea tres cifras para ir a una página, o toca un titular. Las páginas largas pasan solas: pulsa HOLD para pararlas.",
+  ];
+  const p = new Page();
+  bigTitle(p, "AYUDA", "g");
+  let r = 5;
+  for (const t of texts) { wrap(t, 39).forEach(l => p.put(r++, 1, l, "w")); r++; }
+  bar(p, 23, "Cómo funciona DobleCheck", "w", "r");
+  fastext(p, [["Índice", 100], ["Portada", 101], ["Ahora", 102], ["Web", 1]]);
+  return [p];
+}
+
+function emptyPage(title, msg) {
+  const p = new Page();
+  bigTitle(p, title);
+  p.put(7, 1, fit(msg, 39), "w");
+  bar(p, 23, "DobleCheck", "w", "r");
+  fastext(p, [["Índice", 100], ["Portada", 101], ["Ahora", 102], ["Ayuda", 700]]);
+  return p;
+}
+
+function notFound(num) {
+  const p = new Page();
+  logo(p);
+  p.put(6, 1, `Página ${num} no disponible.`, "y");
+  p.put(8, 1, dotted("Ir al índice", 100, 38), "c", null, 100);
+  fastext(p, [["Índice", 100], ["Portada", 101], ["Ahora", 102], ["Ayuda", 700]]);
+  return [p];
+}
+
+// ---------------------------------------------------------------- navegación
+const pageNums = () => Object.keys(state.pages).map(Number).sort((a, b) => a - b);
+function nextPage(num) { const l = pageNums(); return l.find(n => n > num) || l[0] || 100; }
+function prevPage(num) { const l = pageNums(); return [...l].reverse().find(n => n < num) || l[l.length - 1] || 100; }
+
+let built = null;
+function show(num, sub = 0) {
+  if (num === 1) { location.href = "../"; return; }
+  if (state.current !== num) built = null;
+  state.current = num;
+  const make = state.pages[num];
+  if (!built) built = make ? make() : notFound(num);
+  state.sub = ((sub % built.length) + built.length) % built.length;
+  const page = built[state.sub];
+  header(page, num);
+  render(page);
+  if (location.hash !== "#" + num) history.replaceState(null, "", "#" + num);
+  clearTimeout(state.timer);
+  if (built.length > 1 && !state.hold) state.timer = setTimeout(() => show(num, state.sub + 1), ROTATE_MS);
+}
+function go(num) { state.typed = ""; built = null; show(num, 0); }
+
+function typeDigit(d) {
+  state.typed += d;
+  if (state.typed.length === 3) { const n = +state.typed; state.typed = ""; go(n >= 100 ? n : 100); }
+  else { const page = built[state.sub]; header(page, state.current); render(page); }
+}
+
+screen.addEventListener("click", e => {
+  const el = e.target.closest("[data-p]");
+  if (el) go(+el.dataset.p);
+});
+document.getElementById("remote").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.d) return typeDigit(b.dataset.d);
+  if (b.dataset.color) { const i = "rgyb".indexOf(b.dataset.color); if (state.fast[i]) go(state.fast[i]); return; }
+  const act = b.dataset.act;
+  if (act === "next") go(nextPage(state.current));
+  if (act === "prev") go(prevPage(state.current));
+  if (act === "sub") show(state.current, state.sub + 1);
+  if (act === "index") go(100);
+  if (act === "home") location.href = "../";
+  if (act === "hold") { state.hold = !state.hold; b.classList.toggle("on", state.hold); show(state.current, state.sub); }
+});
+document.addEventListener("keydown", e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (/^[0-9]$/.test(e.key)) return typeDigit(e.key);
+  const map = { ArrowRight: () => go(nextPage(state.current)), ArrowLeft: () => go(prevPage(state.current)),
+                ArrowDown: () => show(state.current, state.sub + 1), ArrowUp: () => show(state.current, state.sub - 1),
+                r: 0, g: 1, y: 2, b: 3, h: () => document.querySelector('[data-act="hold"]').click() };
+  const a = map[e.key];
+  if (typeof a === "function") { e.preventDefault(); a(); }
+  else if (typeof a === "number" && state.fast[a]) go(state.fast[a]);
+});
+window.addEventListener("hashchange", () => { const n = +location.hash.slice(1); if (n && n !== state.current) go(n); });
+window.addEventListener("resize", () => { measure(); if (built) render(built[state.sub]); });
+
+// reloj de la cabecera, como en la tele
+setInterval(() => { if (built) { const page = built[state.sub]; header(page, state.current); screen.firstChild.outerHTML = rowHTML(page, 0); } }, 1000);
+
+async function load() {
+  try {
+    const data = await (await fetch(`../data/stories.json?t=${Date.now()}`)).json();
+    state.data = data;
+    state.pages = buildPages(data);
+  } catch (e) {
+    state.pages = { 100: () => [emptyPage("INDICE", "No se pudieron cargar las noticias.")] };
+  }
+  built = null;
+  show(state.current || 100, state.sub);
+}
+
+measure();
+state.current = +location.hash.slice(1) || 100;
+load();
+setInterval(load, 120000);
+</script>
+</body>
+</html>

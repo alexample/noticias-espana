@@ -142,6 +142,16 @@ al menos 6, la IA resume en 2-3 frases neutrales lo que opinan los lectores, dis
 un canal se inclina hacia una postura; el resumen se rehace como mucho cada 2 h y con 10
 comentarios nuevos o más.
 
+### 10. Teletexto (`docs/teletexto/`)
+La misma información en formato teletexto: rejilla de 40×25, páginas de tres cifras, títulos
+con letras de mosaico, subpáginas que rotan (HOLD para pararlas) y botones de colores.
+100 índice · 101 portada · 102 ahora (última hora y en desarrollo) · 120 nacional ·
+140 internacional · 160 economía · 180 sociedad · 200 deportes · 220 ciencia ·
+300 qué dicen los lectores · 400 eco en la prensa extranjera · 500 último titular de cada
+medio · 700 ayuda. Se navega tecleando cifras, con las flechas o tocando los titulares.
+La IA da, en la misma llamada con la que redacta, la sección y un titular de 32 caracteres;
+sin ella se usan palabras clave (`sections.py`) y un recorte por palabras.
+
 ## Configuración (variables de entorno)
 
 | variable | por defecto | |

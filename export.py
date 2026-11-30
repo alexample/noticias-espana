@@ -12,6 +12,7 @@ import time
 import breaking
 import config
 import intl
+import sections
 
 
 def _write(path, obj):
@@ -233,6 +234,11 @@ def export_static(conn, out_dir=None, hours=48, limit=400):
         stories.append({
             "id": c["id"],
             "tag": c["tag"],
+            "section": c["section"] or sections.classify(
+                f"{c['headline'] or ''} {c['tag'] or ''} " + " ".join(a["title"] for a in items[:6]),
+                c["intl_countries"]),
+            "tt": c["tt"] or sections.short_headline(
+                c["headline"] or (breaking.strip_label(rep["title"]) if rep else "")),
             "breaking": bool(c["breaking_at"]) and now - c["breaking_at"] <= breaking.BREAKING_TTL_S,
             "recent_articles": len(recent),               # artículos llegados en las últimas 2 h
             "recent_sources": len({a["source"] for a in recent}),

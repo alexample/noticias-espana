@@ -27,6 +27,8 @@ PROMPT = """Estos son los artículos que distintos medios han publicado sobre la
 {sources}
 
 Redacta la noticia. Si algún medio solo aporta el titular, redacta igualmente con lo que dicen los titulares (el cuerpo puede ser más breve, de 1-2 párrafos). Devuelve SIEMPRE y SOLO un objeto JSON válido con estas claves:
+- "seccion": una de estas palabras: nacional, internacional, economia, sociedad, deportes, ciencia.
+- "teletexto": titular para teletexto de 32 caracteres como máximo (cuenta los espacios), sin punto final, al estilo «Sánchez dimite "por coherencia"» o «Alaska: terremoto 7,4 grados».
 - "etiqueta": el tema en 1-3 palabras, como lo rotularía una portada (p. ej. "DANA Valencia", "Presupuestos 2027", "Cumbre OTAN"). Sin verbos ni artículos.
 - "titular": máximo 14 palabras, informativo, sin clickbait.
 - "entradilla": 1-2 frases con lo esencial (qué, quién, cuándo, dónde).
@@ -120,6 +122,13 @@ def _fmt_foreign(foreign):
             "y, si aportan algo, menciona cómo lo cuenta esa prensa):\n" + "\n".join(lines))
 
 
+def fold_section(s):
+    from sections import SECTIONS
+    from textproc import fold
+    s = fold(s or "").strip()
+    return s if s in SECTIONS else ""
+
+
 def write_story(articles, foreign=None, previous=None):
     """articles: lista de dicts (source, title, summary, published_at).
     previous: dict(headline, lead, at) de la versión anterior, si la hay; en la misma
@@ -137,9 +146,15 @@ def write_story(articles, foreign=None, previous=None):
             obj = _parse_json(call_claude(prompt, SYSTEM))
             tag = obj.get("etiqueta") if isinstance(obj.get("etiqueta"), str) else ""
             note = obj.get("novedad") if isinstance(obj.get("novedad"), str) else ""
+            sec = obj.get("seccion") if isinstance(obj.get("seccion"), str) else ""
+            sec = fold_section(sec)
+            tt = obj.get("teletexto") if isinstance(obj.get("teletexto"), str) else ""
+            tt = tt.strip().rstrip(".")
             return {"headline": obj["titular"].strip(), "lead": obj["entradilla"].strip(),
                     "body": obj["cuerpo"].strip(), "tag": tag.strip().strip(".")[:40] or None,
-                    "note": note.strip()[:300] or None}
+                    "note": note.strip()[:300] or None,
+                    "section": sec or None,
+                    "tt": (tt if len(tt) <= 34 else None) or None}
         except Exception as e:
             last_err = e
             time.sleep(2 * (attempt + 1))

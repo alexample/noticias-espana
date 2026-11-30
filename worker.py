@@ -214,9 +214,9 @@ def write_pending(conn, now):
                 (row["id"], written_at, story["headline"], story["lead"], story.get("note"), row["n_sources"]))
             conn.execute(
                 """UPDATE clusters SET headline=?, lead=?, body=?, ai_written_at=?, ai_sources_count=?,
-                       ai_error=NULL, tag=COALESCE(?, tag) WHERE id=?""",
+                       ai_error=NULL, tag=COALESCE(?, tag), section=COALESCE(?, section), tt=? WHERE id=?""",
                 (story["headline"], story["lead"], story["body"], written_at, row["n_sources"],
-                 story.get("tag"), row["id"]))
+                 story.get("tag"), story.get("section"), story.get("tt"), row["id"]))
             done += 1
             log.info("Redactada noticia %s (%d medios)%s", row["id"], row["n_sources"],
                      f" · novedad: {story['note']}" if story.get("note") else "")

@@ -159,7 +159,8 @@ def init(conn):
     cols = {r[1] for r in conn.execute("PRAGMA table_info(clusters)")}
     for name, kind in (("tag", "TEXT"), ("intl_countries", "TEXT"), ("intl_checked_at", "REAL"),
                        ("breaking_at", "REAL"), ("yt_checked_at", "REAL"), ("readers_summary", "TEXT"),
-                       ("readers_count", "INTEGER"), ("readers_at", "REAL"), ("readers_videos", "INTEGER")):
+                       ("readers_count", "INTEGER"), ("readers_at", "REAL"), ("readers_videos", "INTEGER"),
+                       ("section", "TEXT"), ("tt", "TEXT")):
         if name not in cols:
             conn.execute(f"ALTER TABLE clusters ADD COLUMN {name} {kind}")
     vcols = {r[1] for r in conn.execute("PRAGMA table_info(yt_videos)")}
