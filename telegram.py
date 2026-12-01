@@ -369,8 +369,9 @@ def format_top(items, now, breaking_items=()):
         lines.append("Sin movimiento en las últimas horas.")
     for i, it in enumerate(items, 1):
         ticks = "✓✓" if it["n_sources"] >= 2 else "✓"
-        lines.append(f"{i}. {ticks} <a href=\"{_msg_link(it['id'], it['message_id'])}\">{_e(it['headline'])}</a>")
-        bits = [f"🕒 {_hm(it['last'])}"]
+        lines.append(f"{i}. <code>{_hm(it['last'])}</code> {ticks} "
+                     f"<a href=\"{_msg_link(it['id'], it['message_id'])}\">{_e(it['headline'])}</a>")
+        bits = [f"🕒 actualizada a las {_hm(it['last'])}"]
         if it["updates"]:
             bits.append(f"🔄 {it['updates']} {'actualización' if it['updates'] == 1 else 'actualizaciones'}")
         bits.append(f"{it['n_sources']} medios")
