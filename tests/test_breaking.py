@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import breaking  # noqa: E402
 import db  # noqa: E402
+import config  # noqa: E402
 import telegram  # noqa: E402
 import worker  # noqa: E402
 from tests.test_telegram import FakeSender  # noqa: E402
@@ -58,7 +59,9 @@ class TestBreaking(unittest.TestCase):
         self.cluster(2, [("ABC", "Una noticia normal de un solo medio", 5)])
         breaking.detect(self.conn, self.now)
         f = FakeSender()
-        self.conn.execute("INSERT INTO telegram_posts VALUES (99, 1, 0, 0, 1)")  # canal ya activo
+        self.addCleanup(setattr, config, "TELEGRAM_TOP_ENABLED", config.TELEGRAM_TOP_ENABLED)
+        config.TELEGRAM_TOP_ENABLED = 0
+        self.conn.execute("INSERT INTO telegram_posts(cluster_id, message_id, posted_at, last_update_at, posted_ai) VALUES (99, 1, 0, 0, 1)")  # canal ya activo
         self.conn.commit()
         worker.publish_telegram(self.conn, self.now, sender=f)
         self.assertEqual(len(f.sent), 1)
@@ -74,13 +77,16 @@ class TestBreaking(unittest.TestCase):
                           (self.now + 100,))
         self.conn.commit()
         worker.publish_telegram(self.conn, self.now + 200, sender=f)
-        self.assertEqual(len(f.sent), 2)
-        text, reply = f.sent[1]
-        self.assertEqual(reply, 101)
-        self.assertIn("✓✓  ·  <i>Confirmada</i>", text)
+        self.assertEqual(len(f.sent), 1)          # no hay mensaje nuevo: se edita el original
+        msg_id, text = f.edits[-1]
+        self.assertEqual(msg_id, 101)
+        self.assertIn("✓✓", text)
+        self.assertIn("<b>La ministra de Sanidad dimite</b>", text)
         self.assertIn("Confirmada por 2 medios: El País, RTVE", text)
+        self.assertIn("Última hora · 1 medio", text)       # la evolución guarda cómo empezó
+        n = len(f.edits)
         worker.publish_telegram(self.conn, self.now + 300, sender=f)
-        self.assertEqual(len(f.sent), 2)  # no se repite
+        self.assertEqual((len(f.sent), len(f.edits)), (1, n))  # no se repite
 
     def test_bd_nueva_no_publica_ultimas_horas_antiguas(self):
         self.cluster(1, [("El País", "Última hora: dimite la ministra", 5)])

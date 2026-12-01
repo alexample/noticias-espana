@@ -14,14 +14,23 @@ NOW = 1_800_000_000
 
 
 class FakeSender:
+    """Guarda los mensajes nuevos en `sent` y las ediciones en `edits`."""
     def __init__(self):
         self.sent = []
         self.previews = []
+        self.edits = []
+        self.pinned = []
 
-    def __call__(self, text, reply_to=None, preview_url=None):
+    def __call__(self, text, reply_to=None, preview_url=None, edit=None):
+        if edit:
+            self.edits.append((edit, text))
+            return edit
         self.sent.append((text, reply_to))
         self.previews.append(preview_url)
         return 100 + len(self.sent)
+
+    def pin(self, msg_id):
+        self.pinned.append(msg_id)
 
 
 class TestTelegram(unittest.TestCase):
@@ -32,6 +41,8 @@ class TestTelegram(unittest.TestCase):
         self.addCleanup(setattr, telegram.time, "sleep", orig)
         telegram.time.sleep = lambda s: None
         config.SITE_URL = "https://ejemplo.github.io/noticias/"
+        self.addCleanup(setattr, config, "TELEGRAM_TOP_ENABLED", config.TELEGRAM_TOP_ENABLED)
+        config.TELEGRAM_TOP_ENABLED = 0
 
     def story(self, cid, n_sources, relevance, headline="Titular", written=NOW - 600):
         self.conn.execute(
@@ -65,26 +76,60 @@ class TestTelegram(unittest.TestCase):
         self.assertIn("Nueva &lt;b&gt;gorda&lt;/b&gt;", f.sent[-1][0])
         self.assertIn("✅ Confirmada por 4 medios: Medio 0, Medio 1, Medio 2, Medio 3", f.sent[-1][0])
 
-    def test_actualizacion_responde_al_mensaje_original(self):
+    def test_actualizacion_edita_el_mensaje_con_su_evolucion(self):
         self.story(1, 5, relevance=5)
         f = FakeSender()
         worker.publish_telegram(self.conn, NOW, fresh_db=False, sender=f)
-        msg_id = 101
-        # novedad sin nota -> no se envía
+        self.assertEqual(len(f.sent), 1)
+        self.assertNotIn("Evolución", f.sent[0][0])
+        # novedad sin nota -> no cuenta; con nota -> se edita el mensaje original, sin mensaje nuevo
         self.conn.execute("INSERT INTO story_updates(cluster_id, at, note, n_sources) VALUES (1, ?, NULL, 6)", (NOW + 600,))
         self.conn.execute("INSERT INTO story_updates(cluster_id, at, note, n_sources) VALUES (1, ?, ?, 7)",
                           (NOW + 1200, "Dimite el consejero."))
         self.conn.commit()
         worker.publish_telegram(self.conn, NOW + 2400, fresh_db=False, sender=f)
-        self.assertEqual(len(f.sent), 2)
-        text, reply = f.sent[-1]
-        self.assertEqual(reply, msg_id)
-        self.assertIsNone(f.previews[-1])  # las respuestas no repiten la miniatura
-        self.assertIn("Dimite el consejero.", text)
-        self.assertIn("🗞 <b>Titular</b>", text)  # el titular de la noticia encabeza la actualización
-        # sin novedades nuevas no se repite
-        worker.publish_telegram(self.conn, NOW + 6000, fresh_db=False, sender=f)
-        self.assertEqual(len(f.sent), 2)
+        self.assertEqual(len(f.sent), 1)
+        msg_id, text = f.edits[-1]
+        self.assertEqual(msg_id, 101)
+        self.assertIn("🕒 <b>Evolución</b>", text)
+        self.assertIn("Dimite el consejero. (7 medios)", text)
+        self.assertIn("<i>Actualizada</i>", text)
+        self.assertLess(text.index("Evolución"), text.index("Leer en DobleCheck"))
+        # otra novedad -> se añade debajo de la anterior
+        self.conn.execute("INSERT INTO story_updates(cluster_id, at, note, n_sources) VALUES (1, ?, ?, 8)",
+                          (NOW + 3000, "El Gobierno convoca una reunión."))
+        self.conn.commit()
+        worker.publish_telegram(self.conn, NOW + 3600, fresh_db=False, sender=f)
+        text = f.edits[-1][1]
+        self.assertLess(text.index("Dimite el consejero"), text.index("El Gobierno convoca"))
+        # sin novedades no se vuelve a editar
+        n = len(f.edits)
+        worker.publish_telegram(self.conn, NOW + 9000, fresh_db=False, sender=f)
+        self.assertEqual(len(f.edits), n)
+        self.assertEqual(len(f.sent), 1)
+
+    def test_top_fijado(self):
+        config.TELEGRAM_TOP_ENABLED = 1
+        self.story(1, 5, relevance=5, headline="Uno")
+        self.story(2, 6, relevance=4, headline="Dos")
+        f = FakeSender()
+        self.conn.execute("INSERT INTO telegram_posts(cluster_id, message_id, posted_at, last_update_at) VALUES (99, 1, 0, 0)")
+        self.conn.commit()
+        telegram.process(self.conn, NOW, sender=f, countries={}, pinner=f.pin)
+        top = [t for t, _ in f.sent if "Lo más actualizado" in t]
+        self.assertEqual(len(top), 1)
+        self.assertEqual(f.pinned, [103])           # 101 y 102 son las noticias; 103 el top
+        self.assertLess(top[0].index("Dos"), top[0].index("Uno"))   # más artículos recientes primero
+        # una novedad en «Uno» -> se edita el top (no se envía otro ni se vuelve a fijar)
+        self.conn.execute("INSERT INTO story_updates(cluster_id, at, note, n_sources) VALUES (1, ?, 'Novedad', 5)", (NOW + 60,))
+        self.conn.commit()
+        telegram.process(self.conn, NOW + 1800, sender=f, countries={}, pinner=f.pin)
+        self.assertEqual(len([t for t, _ in f.sent if "Lo más actualizado" in t]), 1)
+        self.assertEqual(f.pinned, [103])
+        edited = [t for m, t in f.edits if m == 103]
+        self.assertTrue(edited)
+        self.assertIn("🔄 1 actualización", edited[-1])
+        self.assertLess(edited[-1].index("Uno"), edited[-1].index("Dos"))
 
     def test_espera_a_que_su_pagina_este_publicada(self):
         # modo integrado (sin paso aparte tras el despliegue): espera a la pasada siguiente
@@ -129,7 +174,7 @@ class TestTelegram(unittest.TestCase):
     def test_limite_de_telegram_no_rompe_el_ciclo(self):
         self.story(1, 5, relevance=5)
 
-        def limited(text, reply_to=None, preview_url=None):
+        def limited(text, reply_to=None, preview_url=None, edit=None):
             raise telegram.RateLimited("retry_after 30")
         self.assertEqual(worker.publish_telegram(self.conn, NOW, fresh_db=False, sender=limited), 0)
         f = FakeSender()

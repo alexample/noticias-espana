@@ -170,6 +170,9 @@ def init(conn):
     tcols = {r[1] for r in conn.execute("PRAGMA table_info(telegram_posts)")}
     if "posted_ai" not in tcols:  # 0 = publicada como última hora con el titular original, sin redactar
         conn.execute("ALTER TABLE telegram_posts ADD COLUMN posted_ai INTEGER NOT NULL DEFAULT 1")
+    for name, typ in (("tl", "TEXT"), ("text_hash", "TEXT"), ("edited_at", "REAL")):
+        if name not in tcols:  # evolución mostrada bajo la noticia, huella del texto y última edición
+            conn.execute(f"ALTER TABLE telegram_posts ADD COLUMN {name} {typ}")
     conn.commit()
 
 

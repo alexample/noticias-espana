@@ -72,7 +72,11 @@ TELEGRAM_BOT_TOKEN = _env("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = _env("TELEGRAM_CHAT_ID", "")              # "@nombre_del_canal" o id numérico
 TELEGRAM_MIN_SOURCES = _env("TELEGRAM_MIN_SOURCES", 4, int)  # medios mínimos para publicar una noticia
 TELEGRAM_MAX_NEW_PER_CYCLE = _env("TELEGRAM_MAX_NEW_PER_CYCLE", 3, int)
-TELEGRAM_MAX_UPDATES_PER_CYCLE = _env("TELEGRAM_MAX_UPDATES_PER_CYCLE", 4, int)
+TELEGRAM_MAX_UPDATES_PER_CYCLE = _env("TELEGRAM_MAX_UPDATES_PER_CYCLE", 8, int)  # ediciones (silenciosas)
+TELEGRAM_TOP_ENABLED = _env("TELEGRAM_TOP", 1, int)            # mensaje fijado con lo más actualizado
+TELEGRAM_TOP_HOURS = _env("TELEGRAM_TOP_HOURS", 6, int)
+TELEGRAM_TOP_N = _env("TELEGRAM_TOP_N", 8, int)
+TELEGRAM_TOP_EVERY_MIN = _env("TELEGRAM_TOP_EVERY_MIN", 15, int)
 TELEGRAM_UPDATE_EVERY_MIN = _env("TELEGRAM_UPDATE_EVERY_MIN", 30, int)  # por noticia
 # Cabecera con letras Unicode sin serifa: "Doble" normal y "Check" en negrita, como el logotipo de la web
 # (Telegram no permite elegir fuente).
