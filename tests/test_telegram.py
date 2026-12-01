@@ -102,6 +102,16 @@ class TestTelegram(unittest.TestCase):
         worker.publish_telegram(self.conn, NOW + 3600, fresh_db=False, sender=f)
         text = f.edits[-1][1]
         self.assertLess(text.index("Dimite el consejero"), text.index("El Gobierno convoca"))
+        # evolución completa: todas las novedades, sin recortar a las últimas
+        for k in range(12):
+            self.conn.execute("INSERT INTO story_updates(cluster_id, at, note, n_sources) VALUES (1, ?, ?, 8)",
+                              (NOW + 3100 + k, f"Novedad número {k}."))
+        self.conn.commit()
+        worker.publish_telegram(self.conn, NOW + 4000, fresh_db=False, sender=f)
+        text = f.edits[-1][1]
+        self.assertIn("🟢 Primera información: Medio 0", text)
+        self.assertIn("Novedad número 0.", text)
+        self.assertIn("Novedad número 11.", text)
         # sin novedades no se vuelve a editar
         n = len(f.edits)
         worker.publish_telegram(self.conn, NOW + 9000, fresh_db=False, sender=f)
@@ -120,6 +130,7 @@ class TestTelegram(unittest.TestCase):
         self.assertEqual(len(top), 1)
         self.assertEqual(f.pinned, [103])           # 101 y 102 son las noticias; 103 el top
         self.assertLess(top[0].index("Dos"), top[0].index("Uno"))   # más artículos recientes primero
+        self.assertIn("🕒 Actualizado a las", top[0])
         # una novedad en «Uno» -> se edita el top (no se envía otro ni se vuelve a fijar)
         self.conn.execute("INSERT INTO story_updates(cluster_id, at, note, n_sources) VALUES (1, ?, 'Novedad', 5)", (NOW + 60,))
         self.conn.commit()

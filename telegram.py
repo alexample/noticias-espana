@@ -134,40 +134,84 @@ def _hm(ts):
     return datetime.fromtimestamp(ts, TZ).strftime("%H:%M")
 
 
-MAX_TIMELINE = 10
+MAX_LEN = 4000   # Telegram admite 4096 caracteres por mensaje
 
 
-def format_timeline(events):
-    """Evolución bajo la noticia: hora y qué ha cambiado, de la más antigua a la más reciente."""
-    if len(events) < 2:
+def _names(xs, k=4):
+    return ", ".join(xs[:k]) + (f" y {len(xs) - k} más" if len(xs) > k else "")
+
+
+def timeline_lines(conn, cid, countries, stored=()):
+    """Evolución completa de la noticia, la misma que en la web (sin IA salvo las notas),
+    de lo más antiguo a lo más reciente."""
+    import export
+    arts = [dict(r) for r in conn.execute(
+        "SELECT source, title, published_at FROM articles WHERE cluster_id=?", (cid,))]
+    ups = [dict(r) for r in conn.execute(
+        "SELECT at, headline, note, n_sources FROM story_updates WHERE cluster_id=?", (cid,))]
+    foreign = [dict(r) for r in conn.execute(
+        "SELECT country, fetched_at FROM intl_articles WHERE cluster_id=?", (cid,))]
+    lines = []
+    for ev in reversed(export.build_timeline(arts, ups, foreign, countries, max_events=0)):
+        if ev["kind"] == "media":
+            if ev["first"]:
+                t = f"🟢 Primera información: {_e(ev['source'])}"
+                rest = [x for x in ev["sources"] if x != ev["source"]]
+                if rest:
+                    t += f" · enseguida {_e(_names(rest))}"
+            elif ev["sources"]:
+                t = f"➕ Se suma{'n' if len(ev['sources']) > 1 else ''} {_e(_names(ev['sources']))}"
+            else:
+                t = f"📰 Nueva información de {_e(_names(ev['follow']))}"
+        elif ev["kind"] == "ai":
+            n = ev.get("n_sources")
+            if ev["first"]:
+                t = f"✍️ Noticia redactada{f' con {n} medios' if n else ''}"
+            else:
+                t = f"🔄 {_e(ev['note'])}{f' ({n} medios)' if n else ''}"
+        else:
+            t = f"{ev.get('flag') or '🌍'} Eco en la prensa de {_e(ev['name'])}"
+        lines.append((ev["at"], f"<code>{_hm(ev['at'])}</code> {t}"))
+    for at, text in stored:   # hitos del canal: cómo se publicó y cuándo quedó confirmada
+        if text.startswith("Última hora"):
+            lines.append((at, f"<code>{_hm(at)}</code> 🔴 Publicada como última hora"))
+        elif text.startswith("Confirmada"):
+            lines.append((at, f"<code>{_hm(at)}</code> ✅ {_e(text)}"))
+    lines.sort(key=lambda x: x[0])
+    return [ln for _, ln in lines]
+
+
+def format_timeline(lines, omitted=0):
+    if len(lines) < 2:
         return ""
-    shown = events[-MAX_TIMELINE:]
-    lines = ["", "🕒 <b>Evolución</b>"]
-    if len(events) > len(shown):
-        lines.append(f"<i>… {len(events) - len(shown)} actualizaciones anteriores en la web</i>")
-    lines += [f"<code>{_hm(at)}</code> {_e(text)}" for at, text in shown]
-    return "\n".join(lines)
+    out = ["", "🕒 <b>Evolución</b>", lines[0]]
+    if omitted:
+        out.append(f"<i>… {omitted} momentos más en la web</i>")
+    return "\n".join(out + lines[1:])
 
 
-def render(conn, c, countries, events):
-    """Texto completo del mensaje de una noticia: versión actual + evolución."""
+def render(conn, c, countries, events=None):
+    """Texto completo del mensaje de una noticia: versión actual + evolución completa."""
     srcs = _sources(conn, c["id"])
     is_breaking = c["breaking_at"] is not None
+    tl = timeline_lines(conn, c["id"], countries, events or ())
+    updated = any("🔄" in ln for ln in tl)
     if c["headline"]:
-        text = format_new(c, srcs, _flags(conn, c["id"], countries), is_breaking,
-                          updated=len(events) > 1)
+        text = format_new(c, srcs, _flags(conn, c["id"], countries), is_breaking, updated=updated)
     else:
         rep = conn.execute("SELECT title, source FROM articles WHERE id=?", (c["rep_article_id"],)).fetchone()
         if not rep:
             return None
         text = format_breaking(c, rep, srcs)
-    tl = format_timeline(events)
-    if tl:
-        link = "\n\n" + _link(c["id"])
-        text = text[:-len(link)] + "\n" + tl + link if text.endswith(link) else text + "\n" + tl
-    if len(text) > 4000 and len(events) > 3:   # límite de Telegram: se recorta la evolución
-        return render(conn, c, countries, events[-3:])
-    return text
+    link = "\n\n" + _link(c["id"])
+    base = text[:-len(link)] if text.endswith(link) else text
+    omitted = 0
+    while True:   # si no cabe, se quitan los momentos más antiguos tras el origen
+        full = base + ("\n" + format_timeline(tl, omitted) if len(tl) > 1 else "") + link
+        if len(full) <= MAX_LEN or len(tl) <= 3:
+            return full
+        tl.pop(1)
+        omitted += 1
 
 
 def _sources(conn, cid):
@@ -309,17 +353,27 @@ def _msg_link(cid, message_id):
     return page_url(cid)
 
 
-def format_top(items, now):
+def format_top(items, now, breaking_items=()):
     h = config.TELEGRAM_TOP_HOURS
-    lines = [f"📌 <b>Lo más actualizado · últimas {h} h</b>", f"<i>{_e(config.TELEGRAM_HEADER)} · act. {_hm(now)}</i>", ""]
+    lines = [f"📌 <b>{_e(config.TELEGRAM_HEADER)} · Lo más actualizado</b>",
+             f"🕒 Actualizado a las <b>{_hm(now)}</b> · últimas {h} h", ""]
+    if breaking_items:
+        lines.append("🔴 <b>ÚLTIMA HORA</b>")
+        for it in breaking_items:
+            ticks = "✓✓" if it["n_sources"] >= 2 else "✓"
+            lines.append(f"<code>{_hm(it['at'])}</code> {ticks} <a href=\"{_msg_link(it['id'], it['message_id'])}\">"
+                         f"{_e(it['headline'])}</a>")
+        lines.append("")
+    lines.append("🔥 <b>MÁS ACTUALIZADAS</b>")
     if not items:
         lines.append("Sin movimiento en las últimas horas.")
     for i, it in enumerate(items, 1):
         ticks = "✓✓" if it["n_sources"] >= 2 else "✓"
         lines.append(f"{i}. {ticks} <a href=\"{_msg_link(it['id'], it['message_id'])}\">{_e(it['headline'])}</a>")
-        bits = [f"{it['n_sources']} medios"]
+        bits = [f"🕒 {_hm(it['last'])}"]
         if it["updates"]:
-            bits.insert(0, f"🔄 {it['updates']} {'actualización' if it['updates'] == 1 else 'actualizaciones'}")
+            bits.append(f"🔄 {it['updates']} {'actualización' if it['updates'] == 1 else 'actualizaciones'}")
+        bits.append(f"{it['n_sources']} medios")
         if it["recent"]:
             bits.append(f"+{it['recent']} artículos")
         lines.append("    " + " · ".join(bits))
@@ -327,21 +381,38 @@ def format_top(items, now):
     return "\n".join(lines)
 
 
+def breaking_items(conn, now, limit=5):
+    out = []
+    for r in conn.execute(
+            """SELECT c.id, c.headline, c.n_sources, c.breaking_at, c.rep_article_id, t.message_id
+               FROM telegram_posts t JOIN clusters c ON c.id = t.cluster_id
+               WHERE t.message_id IS NOT NULL AND c.status='active' AND c.breaking_at >= ?
+               ORDER BY c.breaking_at DESC LIMIT ?""", (now - breaking.BREAKING_TTL_S, limit)):
+        headline = r["headline"] or (conn.execute("SELECT title FROM articles WHERE id=?", (r["rep_article_id"],))
+                                     .fetchone() or [""])[0]
+        if headline:
+            out.append({"id": r["id"], "headline": breaking.strip_label(headline), "n_sources": r["n_sources"],
+                        "message_id": r["message_id"], "at": r["breaking_at"]})
+    return out
+
+
 def top_items(conn, now):
     since = now - config.TELEGRAM_TOP_HOURS * 3600
     items = []
     for r in conn.execute(
-            """SELECT c.id, c.headline, c.n_sources, c.rep_article_id, t.message_id, t.tl,
+            """SELECT c.id, c.headline, c.n_sources, c.rep_article_id, c.last_published, t.message_id, t.tl,
                       (SELECT COUNT(*) FROM articles a WHERE a.cluster_id=c.id AND a.published_at >= ?) AS recent
                FROM telegram_posts t JOIN clusters c ON c.id = t.cluster_id
                WHERE t.message_id IS NOT NULL AND c.status='active' AND c.last_published >= ?""", (since, since)):
-        ups = sum(1 for at, _ in _events(r)[1:] if at >= since)
+        evs = _events(r)[1:]
+        ups = sum(1 for at, _ in evs if at >= since)
+        last = max([r["last_published"] or 0] + [at for at, _ in evs])
         headline = r["headline"] or (conn.execute("SELECT title FROM articles WHERE id=?", (r["rep_article_id"],))
                                      .fetchone() or [""])[0]
         if not headline or not (ups or r["recent"]):
             continue
         items.append({"id": r["id"], "headline": breaking.strip_label(headline), "n_sources": r["n_sources"],
-                      "message_id": r["message_id"], "updates": ups, "recent": r["recent"]})
+                      "message_id": r["message_id"], "updates": ups, "recent": r["recent"], "last": last})
     items.sort(key=lambda x: (x["updates"] * 3 + x["recent"], x["n_sources"]), reverse=True)
     return items[:config.TELEGRAM_TOP_N]
 
@@ -367,17 +438,15 @@ def update_top(conn, now, sender, pinner):
     last = float(_kv(conn, "tg_top_at") or 0)
     if now - last < config.TELEGRAM_TOP_EVERY_MIN * 60:
         return
-    items = top_items(conn, now)
-    text = format_top(items, now)
-    body_hash = _fp(text.split("\n", 2)[2])      # sin la hora: solo se edita si cambia la lista
+    items, brk = top_items(conn, now), breaking_items(conn, now)
+    text = format_top(items, now, brk)
+    body_hash = _fp(text)
     msg_id = _kv(conn, "tg_top_msg")
     if not msg_id and sender is send:      # BD nueva (caché perdida): reutilizar el top ya fijado
         msg_id = _pinned_top()
         if msg_id:
             _kv(conn, "tg_top_msg", msg_id)
-    if not msg_id and not items:
-        return
-    if msg_id and body_hash == _kv(conn, "tg_top_hash"):
+    if not msg_id and not items and not brk:
         return
     if msg_id:
         try:

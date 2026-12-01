@@ -83,7 +83,9 @@ class TestBreaking(unittest.TestCase):
         self.assertIn("✓✓", text)
         self.assertIn("<b>La ministra de Sanidad dimite</b>", text)
         self.assertIn("Confirmada por 2 medios: El País, RTVE", text)
-        self.assertIn("Última hora · 1 medio", text)       # la evolución guarda cómo empezó
+        self.assertIn("🟢 Primera información: El País", text)   # la evolución guarda cómo empezó
+        self.assertIn("🔴 Publicada como última hora", text)
+        self.assertIn("✅ Confirmada por 2 medios", text)
         n = len(f.edits)
         worker.publish_telegram(self.conn, self.now + 300, sender=f)
         self.assertEqual((len(f.sent), len(f.edits)), (1, n))  # no se repite

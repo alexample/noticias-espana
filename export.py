@@ -28,7 +28,7 @@ WINDOW_S = 30 * 60   # artículos publicados en la misma media hora forman un ú
 MAX_EVENTS = 30
 
 
-def build_timeline(articles, updates=(), foreign=(), countries=None):
+def build_timeline(articles, updates=(), foreign=(), countries=None, max_events=MAX_EVENTS):
     """Línea de tiempo de una noticia, del momento más reciente al más antiguo.
 
     Todo sale de los datos (sin IA) salvo la frase 'note' de las actualizaciones,
@@ -79,8 +79,8 @@ def build_timeline(articles, updates=(), foreign=(), countries=None):
                        "flag": meta.get("flag", ""), "count": c["count"]})
 
     events.sort(key=lambda e: e["at"], reverse=True)
-    if len(events) > MAX_EVENTS:  # se conservan el origen y lo más reciente
-        events = events[:MAX_EVENTS - 3] + events[-3:]
+    if max_events and len(events) > max_events:  # se conservan el origen y lo más reciente
+        events = events[:max_events - 3] + events[-3:]
     return events
 
 
