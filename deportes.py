@@ -123,9 +123,25 @@ def parse_table(data):
 
 def fetch_league(key, now, getter=_get):
     d = datetime.fromtimestamp(now, TZ).date()
+    base = f"{API}/site/v2/sports/soccer/{key}/scoreboard"
     rng = f"{(d - timedelta(days=4)):%Y%m%d}-{(d + timedelta(days=4)):%Y%m%d}"
-    sb = getter(f"{API}/site/v2/sports/soccer/{key}/scoreboard?dates={rng}&limit=100")
-    matches = [parse_event(ev) for ev in sb.get("events", [])]
+    try:
+        events = getter(f"{base}?dates={rng}").get("events", [])
+    except Exception as e:      # si el rango no se acepta, día a día
+        log.info("Resultados %s: rango no aceptado (%s); se piden los días uno a uno", key, e)
+        events, errors = [], 0
+        for k in range(-4, 5):
+            try:
+                events += getter(f"{base}?dates={(d + timedelta(days=k)):%Y%m%d}").get("events", [])
+            except Exception:
+                errors += 1
+        if errors == 9:
+            events = getter(base).get("events", [])      # al menos lo de hoy
+    seen, matches = set(), []
+    for ev in events:
+        if ev.get("id") not in seen:
+            seen.add(ev.get("id"))
+            matches.append(parse_event(ev))
     try:
         table = parse_table(getter(f"{API}/v2/sports/soccer/{key}/standings"))
     except Exception as e:
