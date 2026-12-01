@@ -17,6 +17,7 @@ import config
 import breaking
 import db
 import export
+import deportes
 import feeds
 import horoscopo
 import intl
@@ -303,6 +304,11 @@ def run_cycle(conn, fetcher=feeds.fetch_source, now=None, telegram_inline=True):
         log.exception("Menéame falló")
     stats["ai_written"] = write_pending(conn, now)
     stats["readers"] = youtube.summarize_pending(conn, now)
+    try:
+        if fetcher is feeds.fetch_source:      # en las pruebas (fetcher falso) no se sale a la red
+            deportes.update(now=now)
+    except Exception:
+        log.exception("Resultados deportivos fallaron")
     try:
         horoscopo.update(conn, now)
     except Exception:

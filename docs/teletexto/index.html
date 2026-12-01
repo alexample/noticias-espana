@@ -66,7 +66,7 @@ class Page {
     this.attr = Array(ROWS).fill(null);   // "dh" (doble altura) o {rule: color}
     this.mosaic = null;                   // título grande con letras de mosaico
   }
-  put(r, c, text, fg = "w", bg = null, link = null) {
+  put(r, c, text, fg = "w", bg = null, link = null, flash = false) {
     if (r < 0 || r >= ROWS) return this;
     [...String(text)].forEach((ch, i) => {
       const x = c + i;
@@ -75,6 +75,8 @@ class Page {
       cell.ch = ch; cell.fg = fg;
       if (bg) cell.bg = bg;
       if (link) cell.l = link;
+      cell.f = flash || 0;                // parpadea hasta ese instante (atributo «flash» del teletexto)
+      if (flash) this.flash = Math.max(this.flash || 0, flash);
     });
     return this;
   }
@@ -198,7 +200,8 @@ function render(page) {
     const a = page.attr[r], dh = a === "dh", y = r * CH, h = dh ? 2 * CH : CH;
     if (a && a.rule) { octx.fillStyle = COLOR[a.rule]; octx.fillRect(0, y + 8, SW, 4); continue; }
     page.cells[r].forEach((c, x) => { if (c.bg !== "k") { octx.fillStyle = COLOR[c.bg]; octx.fillRect(x * CW, y, CW, h); } });
-    page.cells[r].forEach((c, x) => { if (c.ch !== " ") drawChar(c.ch, x * CW, y, COLOR[c.fg], dh); });
+    const blinkOff = Math.floor(Date.now() / 600) % 2 === 1;
+    page.cells[r].forEach((c, x) => { if (c.ch !== " " && !(c.f > Date.now() && blinkOff)) drawChar(c.ch, x * CW, y, COLOR[c.fg], dh); });
   }
   drawMosaic(page.mosaic);
   drawBits(page.logo);
@@ -406,6 +409,13 @@ function buildPages(data) {
   pages[400] = () => foreignPages(stories, storyPage);
   pages[500] = () => pressPages(stories);
   pages[700] = () => helpPages();
+  const sp = state.sports && state.sports.leagues || [];
+  for (const n of [250, 251, 252, 253]) pages[n] = () => [emptyPage("RESULTADOS", "Sin datos de resultados ahora.")];
+  sp.forEach((lg, i) => {
+    const other = sp[(i + 1) % sp.length];
+    pages[lg.page] = () => [resultsPage(lg, other)];
+    pages[lg.page + 1] = () => tablePages(lg, other);
+  });
   if (data.horoscopo && data.horoscopo.signs) {
     const h = data.horoscopo;
     pages[656] = () => [horoscopeIndex(h)];
@@ -420,7 +430,7 @@ function indexPage(data, lists) {
   const entries = [
     ["Portada", 101], ...SECTIONS.map(s => [s.label, s.base]),
     ["Qué dicen los lectores", 300], ["Eco en la prensa extranjera", 400],
-    ["Titulares de cada medio", 500], ["Horóscopo semanal", 656], ["Cómo funciona DobleCheck", 700],
+    ["Titulares de cada medio", 500], ["Resultados de fútbol", 250], ["Horóscopo semanal", 656], ["Cómo funciona DobleCheck", 700],
   ];
   let r = 5;
   for (const [label, num] of entries) { p.put(r, 1, dotted(label, num, 38), "c", null, num); r++; }
@@ -605,7 +615,7 @@ function helpPages() {
   const texts = [
     "DobleCheck junta lo que publican todos los medios españoles sobre una misma noticia, sin IA, y la IA solo la redacta.",
     "✓ Un medio: publicada, pendiente de confirmar.  ✓✓ Varios medios la confirman.",
-    "AHORA (102): última hora y noticias que más se mueven. Secciones en 120, 140, 160, 180, 200 y 220. Horóscopo en 656.",
+    "AHORA (102): última hora y noticias que más se mueven. Secciones en 120, 140, 160, 180, 200 y 220. Resultados de fútbol en 250. Horóscopo en 656.",
     "Teclea tres cifras para ir a una página, o toca un titular. Las páginas largas pasan solas: pulsa HOLD para pararlas.",
   ];
   const p = new Page();
@@ -615,6 +625,120 @@ function helpPages() {
   bar(p, 23, "Cómo funciona DobleCheck", "w", "r");
   fastext(p, [["Índice", 100], ["Portada", 101], ["Ahora", 102], ["Web", 1]]);
   return [p];
+}
+
+// ---------------------------------------------------------------- resultados de fútbol (250-253)
+const flashUntil = {};      // id de partido -> hasta cuándo parpadea su marcador
+let lastScores = null;      // id -> "goles-goles" de la última carga
+
+function trackScores(sports) {
+  const now = Date.now(), seen = {};
+  for (const lg of (sports && sports.leagues) || []) for (const m of lg.matches) {
+    if (m.hs == null) continue;
+    const sc = `${m.hs}-${m.as}`;
+    seen[m.id] = sc;
+    if (lastScores && lastScores[m.id] !== undefined && lastScores[m.id] !== sc) flashUntil[m.id] = now + 90000;
+    if (lastScores && lastScores[m.id] === undefined && m.state === "in" && sc !== "0-0") flashUntil[m.id] = now + 90000;
+  }
+  lastScores = Object.assign(lastScores || {}, seen);
+}
+
+function sportsHeader(p, lg) {
+  logo(p);
+  for (let r = 1; r <= 3; r++) p.fill(r, "b", 9, COLS);
+  for (let r = 1; r <= 2; r++) p.fill(r, "y", 13, 38);
+  p.fill(2, "k", 38, 39); p.fill(3, "k", 14, 39);            // sombra del recuadro amarillo
+  p.put(1, 14, fit("FÚTBOL:" + lg.title, 24), "r", "y");
+  p.put(2, 14, fit("TEMPORADA " + lg.season, 24), "r", "y");
+}
+
+function sportsFooter(p, lg, other, mid) {
+  p.fill(20, "r").put(20, 1, "Más información en DobleCheck Deportes", "w", "r", 200).link(20, 200);
+  p.fill(21, "b").put(21, 2, dotted(mid[0], mid[1], 36), "c", "b", mid[1]);
+  if (other && other !== lg) {
+    p.fill(22, "c").put(22, 2, fit(other.title.replace("LIGA ", "Liga ").replace(/\b(\w)(\w*)$/, (a, b, c) => b + c.toLowerCase()), 28), "b", "c", other.page);
+    p.fill(22, "w", 32, 38).put(22, 33, String(other.page), "b", "w", other.page).link(22, other.page);
+  }
+  const otherName = other && other !== lg ? other.title.replace(/^LIGA /, "").replace(/\b\w+/g, w => w === "EA" ? w : w[0] + w.slice(1).toLowerCase()) : "";
+  const links = [[mid[1] === lg.page ? "Resultados" : "Clasificación", mid[1], 1, "r"],
+                 [otherName ? "Liga " + otherName : "Resultados", other ? other.page : lg.page, 15, "g"],
+                 ["Deportes", 200, 32, "y"]];
+  for (const [label, num, col, color] of links) p.put(24, col, fit(label, col === 15 ? 16 : 13), color, null, num);
+  state.fast = [links[0][1], links[1][1], 200, 100];
+}
+
+function resultsPage(lg, other) {
+  const p = new Page();
+  sportsHeader(p, lg);
+  p.attr[5] = "dh";
+  const j = lg.jornada ? `JORNADA ${lg.jornada}` : "JORNADA";
+  const start = Math.max(1, Math.floor((COLS - (j.length + 3 + lg.date.length)) / 2));
+  p.put(5, start, j, "y").put(5, start + j.length + 3, lg.date, "g");
+  p.fill(7, "b").put(7, 4, "Encuentros", "w", "b").put(7, 25, "Resultados", "w", "b");
+  const now = Date.now();
+  lg.matches.slice(0, 11).forEach((m, i) => {
+    const r = 9 + i, col = i % 2 ? "c" : "w", fl = (flashUntil[m.id] || 0) > now ? flashUntil[m.id] : 0;
+    p.put(r, 0, fit(m.home, 12), col).put(r, 13, fit(m.away, 12), col);
+    if (m.hs == null) p.put(r, 27, "-", col).put(r, 31, "-", col);
+    else p.put(r, 26, String(m.hs).padStart(2), m.state === "in" ? "y" : col, null, null, fl)
+          .put(r, 30, String(m.as).padStart(2), m.state === "in" ? "y" : col, null, null, fl);
+    const last = m.state === "off" ? "APL." : m.state === "in" ? (m.clock || "EN J").replace("Descanso", "DES").slice(0, 5) : m.day;
+    p.put(r, 35, last.padStart(5).slice(-5), m.state === "in" ? "g" : col);
+  });
+  if (!lg.matches.length) p.put(10, 1, "Sin partidos esta semana.", "w");
+  sportsFooter(p, lg, other, ["Clasificación", lg.page + 1]);
+  return p;
+}
+
+function tablePages(lg, other) {
+  const rows = lg.table || [], pages = [];
+  for (let k = 0; k < Math.max(1, rows.length); k += 11) {
+    const p = new Page();
+    sportsHeader(p, lg);
+    p.attr[5] = "dh";
+    const t = "CLASIFICACION", j = lg.jornada ? `J.${lg.jornada}` : "";
+    p.put(5, 4, t, "y").put(5, 4 + t.length + 3, j, "g");
+    p.fill(7, "b").put(7, 0, " Pos Equipo        PJ  G  E  P  Pts", "w", "b");
+    rows.slice(k, k + 11).forEach((t, i) => {
+      const r = 9 + i, col = i % 2 ? "c" : "w";
+      p.put(r, 1, String(t.pos).padStart(3), "y").put(r, 5, fit(t.team, 13), col)
+        .put(r, 19, [t.pj, t.g, t.e, t.p].map(v => String(v).padStart(3)).join(""), col)
+        .put(r, 32, String(t.pts).padStart(4), "y");
+    });
+    if (!rows.length) p.put(10, 1, "Clasificación no disponible.", "w");
+    sportsFooter(p, lg, other, ["Resultados", lg.page]);
+    pages.push(p);
+  }
+  return pages;
+}
+
+// marcadores en directo: mientras se ven los resultados se consultan cada 30 s
+const LIVE_URL = k => `https://site.api.espn.com/apis/site/v2/sports/soccer/${k}/scoreboard`;
+async function pollLive() {
+  if (!state.sports || !(state.current >= 250 && state.current <= 253)) return;
+  const leagues = state.sports.leagues || [];
+  const hot = leagues.some(lg => lg.matches.some(m => m.state === "in" || Math.abs(m.ts * 1000 - Date.now()) < 3 * 3600e3));
+  if (!hot) return;
+  let changed = false;
+  for (const lg of leagues) {
+    try {
+      const sb = await (await fetch(LIVE_URL(lg.key))).json();
+      for (const ev of sb.events || []) {
+        const m = lg.matches.find(x => x.id === String(ev.id));
+        if (!m) continue;
+        const comp = (ev.competitions || [{}])[0], typ = (ev.status || {}).type || {};
+        const side = h => (comp.competitors || []).find(c => c.homeAway === h) || {};
+        m.state = typ.state || m.state;
+        m.clock = m.state === "in" ? (typ.shortDetail || "") : "";
+        if (m.state !== "pre") { m.hs = String(side("home").score ?? ""); m.as = String(side("away").score ?? ""); }
+        changed = true;
+      }
+    } catch (e) { /* sin acceso directo: se usa deportes.json, que se recarga con los datos */ }
+  }
+  if (!changed) {
+    try { state.sports = await (await fetch(`../data/deportes.json?t=${Date.now()}`)).json(); changed = true; } catch (e) {}
+  }
+  if (changed) { trackScores(state.sports); state.pages = buildPages(state.data || {}); built = null; show(state.current, state.sub); }
 }
 
 // ---------------------------------------------------------------- horóscopo (656-668)
@@ -749,6 +873,10 @@ setInterval(() => { if (built) { const page = built[state.sub]; header(page, sta
 
 async function load() {
   try {
+    state.sports = await (await fetch(`../data/deportes.json?t=${Date.now()}`)).json();
+    trackScores(state.sports);
+  } catch (e) { /* sin resultados todavía */ }
+  try {
     const data = await (await fetch(`../data/stories.json?t=${Date.now()}`)).json();
     state.data = data;
     state.pages = buildPages(data);
@@ -764,6 +892,9 @@ document.getElementById("crtbtn").classList.toggle("on", crt);
 state.current = +location.hash.slice(1) || 100;
 load();
 setInterval(load, 120000);
+setInterval(pollLive, 30000);
+// los marcadores que parpadean se redibujan más a menudo
+setInterval(() => { if (built) { const pg = built[state.sub]; if (pg.flash > Date.now()) render(pg); } }, 300);
 </script>
 </body>
 </html>
