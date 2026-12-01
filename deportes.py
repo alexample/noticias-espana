@@ -19,6 +19,9 @@ TZ = ZoneInfo("Europe/Madrid")
 API = "https://site.api.espn.com/apis"
 UA = {"User-Agent": "Mozilla/5.0 (DobleCheck teletexto)"}
 
+# zonas de la clasificación (colores del teletexto de TVE): puestos de arriba y descenso
+ZONES = {"esp.1": {"green": 4, "yellow": 6, "red": 3}, "esp.2": {"green": 2, "yellow": 6, "red": 4}}
+
 LEAGUES = [  # clave ESPN, rótulo, página de resultados, partidos por jornada
     ("esp.1", "LIGA EA SPORTS", 250, 10),
     ("esp.2", "LIGA HYPERMOTION", 252, 11),
@@ -114,6 +117,7 @@ def parse_table(data):
                 "g": int(stats.get("wins") or 0), "e": int(stats.get("ties") or 0),
                 "p": int(stats.get("losses") or 0), "pts": int(stats.get("points") or 0),
                 "dg": int(stats.get("pointDifferential") or 0),
+                "gf": int(stats.get("pointsFor") or 0), "gc": int(stats.get("pointsAgainst") or 0),
             })
     rows.sort(key=lambda r: (r["pos"] or 99, -r["pts"]))
     for i, r in enumerate(rows, 1):
@@ -169,7 +173,7 @@ def update(out_dir=None, now=None, getter=_get):
         rnd = pick_round(matches, per, now)
         leagues.append({"key": key, "title": title, "page": page, "season": season_label(now),
                         "jornada": jornada(table, rnd), "date": datetime.fromtimestamp(now, TZ).strftime("%d-%m-%Y"),
-                        "matches": rnd, "table": table})
+                        "matches": rnd, "table": table, "zones": ZONES.get(key, {})})
     if not leagues:
         return 0
     os.makedirs(out_dir, exist_ok=True)

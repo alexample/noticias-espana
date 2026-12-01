@@ -703,22 +703,32 @@ function resultsPage(lg, other) {
 }
 
 function tablePages(lg, other) {
-  const rows = lg.table || [], pages = [];
-  for (let k = 0; k < Math.max(1, rows.length); k += 11) {
+  // como la 203 de TVE: título en amarillo, cabecera de columnas en azul, colores por zona
+  const rows = lg.table || [], z = lg.zones || {}, pages = [];
+  const per = rows.length > 20 ? Math.ceil(rows.length / 2) : 20;
+  const name = lg.title.replace(/^LIGA /, "").replace("HYPERMOTION", "HYPERMOTION");
+  for (let k = 0; k < Math.max(1, rows.length); k += per) {
     const p = new Page();
-    sportsHeader(p, lg);
-    p.attr[5] = "dh";
-    const t = "CLASIFICACION", j = lg.jornada ? `J.${lg.jornada}` : "";
-    p.put(5, 4, t, "y").put(5, 4 + t.length + 3, j, "g");
-    p.fill(7, "b").put(7, 0, " Pos Equipo        PJ  G  E  P  Pts", "w", "b");
-    rows.slice(k, k + 11).forEach((t, i) => {
-      const r = 9 + i, col = i % 2 ? "c" : "w";
-      p.put(r, 1, String(t.pos).padStart(3), "y").put(r, 5, fit(t.team, 13), col)
-        .put(r, 19, [t.pj, t.g, t.e, t.p].map(v => String(v).padStart(3)).join(""), col)
-        .put(r, 32, String(t.pts).padStart(4), "y");
+    p.fill(1, "y").put(1, 2, fit(`Clasificación ${name}`, 26), "b", "y").put(1, 30, lg.date, "b", "y");
+    p.fill(2, "b");
+    for (const [c, t] of [[16, "J."], [19, "G."], [22, "E."], [25, "P."], [29, "F."], [33, "C."], [36, "PT."]]) p.put(2, c, t, "y", "b");
+    rows.slice(k, k + per).forEach((t, i) => {
+      const r = 3 + i, n = rows.length;
+      let col = (t.pos - 7) % 2 ? "c" : "w";
+      if (t.pos <= (z.green || 0)) col = "g";
+      else if (t.pos <= (z.yellow || 0)) col = "y";
+      else if (t.pos > n - (z.red || 0)) col = "r";
+      const num = (v, w) => String(v).padStart(w);
+      p.put(r, 0, num(t.pos, 2), "w").put(r, 3, fit(t.team, 12), col)
+        .put(r, 16, num(t.pj, 2) + num(t.g, 3) + num(t.e, 3) + num(t.p, 3) + num(t.gf ?? "", 4) + num(t.gc ?? "", 4) + num(t.pts, 4), col);
     });
-    if (!rows.length) p.put(10, 1, "Clasificación no disponible.", "w");
-    sportsFooter(p, lg, other, ["Resultados", lg.page]);
+    if (!rows.length) p.put(5, 2, "Clasificación no disponible.", "w");
+    p.fill(23, "g").put(23, 1, "Más información en DobleCheck deportes", "b", "g", 200).link(23, 200);
+    const otherName = other && other !== lg ? "Liga " + other.title.replace(/^LIGA /, "").replace(/\b\w+/g, w => w === "EA" ? w : w[0] + w.slice(1).toLowerCase()) : "";
+    p.put(24, 1, "Resultados", "r", null, lg.page);
+    if (otherName) p.put(24, 15, fit(otherName, 16), "g", null, other.page + 1);
+    p.put(24, 32, "Deportes", "y", null, 200);
+    state.fast = [lg.page, other ? other.page + 1 : lg.page, 200, 100];
     pages.push(p);
   }
   return pages;
