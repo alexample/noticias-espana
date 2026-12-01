@@ -105,17 +105,6 @@ const dotted = (title, num, width = 39) => {
 const hhmm = ts => { const d = new Date(ts * 1000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
 // letras de mosaico (5x7 píxeles) para los títulos grandes, como en el teletexto
-const FONT = {
-  A: "01110100011000111111100011000110001", B: "11110100011000111110100011000111110", C: "01110100011000010000100001000101110",
-  D: "11110100011000110001100011000111110", E: "11111100001000011110100001000011111", F: "11111100001000011110100001000010000",
-  G: "01110100011000010111100011000101111", H: "10001100011000111111100011000110001", I: "01110001000010000100001000010001110",
-  J: "00111000100001000010000101001001100", K: "10001100101010011000101001001010001", L: "10000100001000010000100001000011111",
-  M: "10001110111010110101100011000110001", N: "10001100011100110101100111000110001", O: "01110100011000110001100011000101110",
-  P: "11110100011000111110100001000010000", Q: "01110100011000110001101011001001101", R: "11110100011000111110101001001010001",
-  S: "01111100001000001110000010000111110", T: "11111001000010000100001000010000100", U: "10001100011000110001100011000101110",
-  V: "10001100011000110001100010101000100", W: "10001100011000110101101011010101010", X: "10001100010101000100010101000110001",
-  Y: "10001100010101000100001000010000100", Z: "11111000010001000100010001000011111", " ": "00000000000000000000000000000000000",
-};
 
 // ---------------------------------------------------------------- pantalla
 // Se dibuja como un teletexto real: celdas de 12x20 píxeles (480x500 en total) en un lienzo
@@ -274,18 +263,30 @@ function drawBits(m) {
   }));
 }
 
+// rótulos de cabecera: letras de bloques de 3x5 puntos de mosaico, como los títulos de TVE
+const RFONT = {"A": "###,#.#,###,#.#,#.#", "B": "##.,#.#,##.,#.#,##.", "C": "###,#..,#..,#..,###", "D": "##.,#.#,#.#,#.#,##.", "E": "###,#..,##.,#..,###", "F": "###,#..,##.,#..,#..", "G": "###,#..,#.#,#.#,###", "H": "#.#,#.#,###,#.#,#.#", "I": "#,#,#,#,#", "J": "..#,..#,..#,#.#,###", "K": "#.#,#.#,##.,#.#,#.#", "L": "#..,#..,#..,#..,###", "M": "#####,#.#.#,#.#.#,#...#,#...#", "N": "###,#.#,#.#,#.#,#.#", "O": "###,#.#,#.#,#.#,###", "P": "###,#.#,###,#..,#..", "Q": "###,#.#,#.#,###,..#", "R": "###,#.#,##.,#.#,#.#", "S": "###,#..,###,..#,###", "T": "###,.#.,.#.,.#.,.#.", "U": "#.#,#.#,#.#,#.#,###", "V": "#.#,#.#,#.#,#.#,.#.", "W": "#...#,#...#,#.#.#,#.#.#,#####", "X": "#.#,#.#,.#.,#.#,#.#", "Y": "#.#,#.#,###,.#.,.#.", "Z": "###,..#,.#.,#..,###", "0": "###,#.#,#.#,#.#,###", "1": "##,.#,.#,.#,.#", "2": "###,..#,###,#..,###", "3": "###,..#,.##,..#,###", "4": "#.#,#.#,###,..#,..#", "5": "###,#..,###,..#,###", "6": "###,#..,###,#.#,###", "7": "###,..#,..#,..#,..#", "8": "###,#.#,###,#.#,###", "9": "###,#.#,###,..#,###", " ": "..,..,..,..,..", "-": "..,..,##,..,..", ".": ".,.,.,.,#"};
+
 function drawMosaic(m) {
   if (!m) return;
   const pw = CW / 2, ph = CH / 3;                          // píxel de mosaico: 2x3 por celda
-  const text = m.text.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase();
-  const totalPx = text.length * 6 - 1, boxPx = m.cols * 2;
-  let x0 = m.col * CW + Math.max(0, Math.floor((boxPx - totalPx) / 2)) * pw;
-  const y0 = m.row * CH + ph;
+  const lines = m.text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().split("\n");
+  // una línea: centrada en las filas 1-3; dos líneas: filas 1-4 con un punto de separación
+  const top = lines.length > 1 ? 0 : 2;
   octx.fillStyle = COLOR[m.color || "r"];
-  for (const ch of text) {
-    const g = FONT[ch] || FONT[" "];
-    for (let i = 0; i < 35; i++) if (g[i] === "1") octx.fillRect(Math.round(x0 + (i % 5) * pw), Math.round(y0 + Math.floor(i / 5) * ph), Math.ceil(pw), Math.ceil(ph));
-    x0 += 6 * pw;
+  lines.forEach((line, li) => {
+    let x0 = m.col * CW + pw;
+    const y0 = m.row * CH + (top + li * 6) * ph;
+    for (const ch of line) {
+      const rows = (RFONT[ch] || RFONT[" "]).split(",");
+      rows.forEach((row, y) => [...row].forEach((b, x) => {
+        if (b === "#") octx.fillRect(Math.round(x0 + x * pw), Math.round(y0 + y * ph), Math.ceil(pw), Math.ceil(ph));
+      }));
+      x0 += (rows[0].length + 1) * pw;
+    }
+  });
+  if (m.rule) {                                            // raya azul bajo el rótulo
+    octx.fillStyle = COLOR.b;
+    octx.fillRect(0, 5 * CH - 5, SW, 4);
   }
 }
 
@@ -336,9 +337,9 @@ function logo(page) {
   page.link(1, 100, 1, 7); page.link(2, 100, 1, 7); page.link(3, 100, 1, 7);
 }
 
-function bigTitle(page, text, color = "r") {
+function bigTitle(page, text, color = "r", rule = true) {
   logo(page);
-  page.mosaic = { text, row: 1, col: 8, cols: 31, color };
+  page.mosaic = { text, row: 1, col: 8, cols: 31, color, rule };
 }
 
 function fastext(page, links) {
@@ -358,13 +359,13 @@ function bar(page, r, text, fg = "w", bg = "b", link = null) {
 
 // ---------------------------------------------------------------- páginas a partir de los datos
 const SECTIONS = [
-  { key: "ahora", mos: "AHORA", label: "Última hora y en desarrollo", base: 102 },
-  { key: "nacional", mos: "NACIONAL", label: "Nacional", base: 120 },
-  { key: "internacional", mos: "MUNDO", label: "Internacional", base: 140 },
-  { key: "economia", mos: "ECONOMIA", label: "Economía", base: 160 },
-  { key: "sociedad", mos: "SOCIEDAD", label: "Sociedad y cultura", base: 180 },
-  { key: "deportes", mos: "DEPORTES", label: "Deportes", base: 200 },
-  { key: "ciencia", mos: "CIENCIA", label: "Ciencia y tecnología", base: 220 },
+  { key: "ahora", mos: "AHORA", title: "ULTIMA\nHORA", label: "Última hora y en desarrollo", base: 102 },
+  { key: "nacional", mos: "NACIONAL", title: "NOTICIAS\nNACIONAL", label: "Nacional", base: 120 },
+  { key: "internacional", mos: "MUNDO", title: "NOTICIAS\nDEL MUNDO", label: "Internacional", base: 140 },
+  { key: "economia", mos: "ECONOMIA", title: "ECONOMIA\nY EMPLEO", label: "Economía", base: 160 },
+  { key: "sociedad", mos: "SOCIEDAD", title: "SOCIEDAD\nY CULTURA", label: "Sociedad y cultura", base: 180 },
+  { key: "deportes", mos: "DEPORTES", title: "DEPORTES", label: "Deportes", base: 200 },
+  { key: "ciencia", mos: "CIENCIA", title: "CIENCIA Y\nTECNOLOGIA", label: "Ciencia y tecnología", base: 220 },
 ];
 const state = { data: null, pages: {}, current: 100, sub: 0, typed: "", hold: false, fast: [], timer: null };
 
@@ -415,7 +416,7 @@ function buildPages(data) {
 
 function indexPage(data, lists) {
   const p = new Page();
-  bigTitle(p, "INDICE");
+  bigTitle(p, "INDICE\nGENERAL");
   const entries = [
     ["Portada", 101], ...SECTIONS.map(s => [s.label, s.base]),
     ["Qué dicen los lectores", 300], ["Eco en la prensa extranjera", 400],
@@ -435,7 +436,7 @@ function indexPage(data, lists) {
 
 function frontPage(lists, storyPage) {
   const p = new Page();
-  bigTitle(p, "PORTADA");
+  bigTitle(p, "PRIMERA\nPAGINA");
   // secciones con noticias, la de más peso primero (AHORA siempre arriba si tiene)
   const secs = SECTIONS.filter(s => lists[s.key].length)
     .sort((a, b) => (a.key === "ahora" ? -1 : b.key === "ahora" ? 1 : (lists[b.key][0].relevance - lists[a.key][0].relevance)));
@@ -463,7 +464,7 @@ function frontPage(lists, storyPage) {
 
 function sectionPage(sec, list, storyPage) {
   const p = new Page();
-  bigTitle(p, sec.mos);
+  bigTitle(p, sec.title || sec.mos);
   let r = 5;
   if (!list.length) p.put(6, 1, "Sin noticias en esta sección ahora.", "w");
   for (const s of list) {
@@ -533,7 +534,7 @@ function readersPages(stories, storyPage) {
   if (!list.length) return [emptyPage("LECTORES", "Aún no hay resúmenes de comentarios.")];
   return list.map((s, k) => {
     const p = new Page();
-    bigTitle(p, "LECTORES", "m");
+    bigTitle(p, "QUE DICEN\nLOS LECTORES", "m");
     let r = 5;
     wrap(s.tt || s.headline, 39).slice(0, 2).forEach(l => p.put(r++, 1, l, "c", null, storyPage.get(s.id)));
     const where = (s.readers.platforms || ["YouTube"]).join(" y ");
@@ -554,7 +555,7 @@ function foreignPages(stories, storyPage) {
   if (!list.length) return [emptyPage("EXTRANJERO", "Ninguna noticia con eco fuera ahora.")];
   return list.map((s, k) => {
     const p = new Page();
-    bigTitle(p, "EXTRANJERO", "y");
+    bigTitle(p, "PRENSA\nEXTRANJERA", "y");
     let r = 5;
     wrap(s.tt || s.headline, 39).slice(0, 2).forEach(l => p.put(r++, 1, l, "c", null, storyPage.get(s.id)));
     for (const c of s.intl) {
@@ -584,7 +585,7 @@ function pressPages(stories) {
   const per = 4, pages = [];
   for (let i = 0; i < media.length; i += per) {
     const p = new Page();
-    bigTitle(p, "PRENSA", "c");
+    bigTitle(p, "TITULARES\nDE LOS MEDIOS", "c");
     let r = 5;
     for (const a of media.slice(i, i + per)) {
       p.put(r++, 1, fit(a.source.toUpperCase(), 30), "y");
@@ -608,7 +609,7 @@ function helpPages() {
     "Teclea tres cifras para ir a una página, o toca un titular. Las páginas largas pasan solas: pulsa HOLD para pararlas.",
   ];
   const p = new Page();
-  bigTitle(p, "AYUDA", "g");
+  bigTitle(p, "COMO\nFUNCIONA", "g");
   let r = 5;
   for (const t of texts) { wrap(t, 39).forEach(l => p.put(r++, 1, l, "w")); r++; }
   bar(p, 23, "Cómo funciona DobleCheck", "w", "r");
@@ -619,7 +620,7 @@ function helpPages() {
 // ---------------------------------------------------------------- horóscopo (656-668)
 function horoscopeIndex(h) {
   const p = new Page();
-  bigTitle(p, "HOROSCOPO", "c");
+  bigTitle(p, "HOROSCOPO", "c", false);
   p.attr[4] = "dh";
   const sub = `Del ${h.from} al ${h.to}`;
   p.put(4, Math.max(1, Math.floor((COLS - sub.length) / 2)), sub, "y");
@@ -652,7 +653,7 @@ function horoscopePages(h, i) {
   const pages = [], first = 8, last = 21, per = last - first + 1;
   for (let k = 0; k < Math.max(1, lines.length); k += per) {
     const p = new Page();
-    bigTitle(p, "HOROSCOPO", "c");
+    bigTitle(p, "HOROSCOPO", "c", false);
     p.attr[5] = "dh";
     p.put(5, 1, sg.name.toUpperCase(), "y").put(5, 39 - sg.dates.length, sg.dates, "w");
     let r = first;
