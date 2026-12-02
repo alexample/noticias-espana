@@ -24,6 +24,7 @@ SPORTS_ENABLED = _env("NEWS_SPORTS", 1, int)  # resultados de fútbol del telete
 HOROSCOPE_ENABLED = _env("NEWS_HOROSCOPE", 1, int)  # horóscopo semanal del teletexto (1 llamada a la IA por semana)
 AI_STALE_FILTER = _env("NEWS_AI_STALE_FILTER", 1, int)  # la IA descarta noticias caducadas al redactarlas
 MAX_ARTICLE_AGE_H = _env("NEWS_MAX_ARTICLE_AGE_H", 48, int)  # se ignoran artículos más antiguos
+CLUSTER_MAX_AGE_H = _env("NEWS_CLUSTER_MAX_AGE_H", 120, int)  # ninguna noticia sigue abierta más de 5 días
 CLUSTER_ACTIVE_H = _env("NEWS_CLUSTER_ACTIVE_H", 72, int)    # una noticia sin novedades en este tiempo se cierra
 USER_AGENT = "Mozilla/5.0 (compatible; DobleCheckNoticias/1.0)"
 

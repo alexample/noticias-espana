@@ -187,6 +187,10 @@ def cluster_items(conn, items, now):
 def refresh_clusters(conn, now):
     conn.execute("UPDATE clusters SET status='closed' WHERE status='active' AND last_published < ?",
                  (now - config.CLUSTER_ACTIVE_H * 3600,))
+    # una noticia nacida hace días se cierra aunque le sigan llegando piezas sueltas: lo nuevo
+    # empieza su propia noticia (así no sigue arriba «Las encuestas dibujan un empate» tras votar)
+    conn.execute("UPDATE clusters SET status='closed', relevance=relevance * 0.1 "
+                 "WHERE status='active' AND first_published < ?", (now - config.CLUSTER_MAX_AGE_H * 3600,))
     weights = {r["name"]: r["weight"] for r in conn.execute("SELECT name, weight FROM sources")}
     recent = now - 6 * 3600
     rows = conn.execute(
@@ -194,12 +198,15 @@ def refresh_clusters(conn, now):
            WHERE cluster_id IN (SELECT id FROM clusters WHERE status='active')""").fetchall()
     data = {}
     for r in rows:
-        d = data.setdefault(r["cluster_id"], {"n": 0, "src": set(), "recent_src": set(), "first": r["published_at"],
+        d = data.setdefault(r["cluster_id"], {"n": 0, "src": set(), "recent_src": set(), "day_src": set(),
+                                              "first": r["published_at"],
                                               "last": r["published_at"], "img": {}})
         d["n"] += 1
         d["src"].add(r["source"])
         if r["published_at"] >= recent:
             d["recent_src"].add(r["source"])
+        if r["published_at"] >= now - 24 * 3600:
+            d["day_src"].add(r["source"])
         d["first"] = min(d["first"], r["published_at"])
         d["last"] = max(d["last"], r["published_at"])
         if r["image"]:
@@ -208,8 +215,11 @@ def refresh_clusters(conn, now):
         rep = conn.execute("SELECT rep_article_id FROM clusters WHERE id=?", (cid,)).fetchone()[0]
         image = d["img"].get(rep) or next(iter(d["img"].values()), None)
         age_h = max(0.0, (now - d["last"]) / 3600)
-        w = sum(weights.get(s, 1.0) for s in d["src"])
+        # pesan sobre todo los medios de las últimas 24 h; los de días atrás, la mitad
+        w = 0.5 * sum(weights.get(s, 1.0) for s in d["src"]) + 0.5 * sum(weights.get(s, 1.0) for s in d["day_src"])
         rel = (w + 0.3 * len(d["recent_src"])) * 0.5 ** (age_h / config.RELEVANCE_HALF_LIFE_H)
+        story_h = max(0.0, (now - d["first"]) / 3600 - 48)
+        rel *= 0.5 ** (story_h / 24)        # a partir de 2 días, la noticia pierde la mitad cada día
         conn.execute(
             """UPDATE clusters SET n_articles=?, n_sources=?, first_published=?, last_published=?,
                    relevance=?, image=? WHERE id=?""",
