@@ -12,6 +12,31 @@ Tras procesar el lote, se fusionan noticias que hayan acabado siendo la misma.
 import math
 from collections import Counter
 
+from textproc import fold, tokens
+
+# Lugares de España: aparecen en miles de noticias que no tienen nada que ver entre sí
+# («Euskadi», «Bilbao», «Madrid»...). Pesan poco para que compartir el lugar no baste para
+# unir dos noticias. Los países no entran: en internacional suelen ser el tema.
+PLACE_NAMES = """
+españa estado andalucia aragon asturias baleares illes balears canarias cantabria castilla leon
+la mancha cataluña catalunya extremadura galicia madrid murcia navarra euskadi pais vasco
+euskal herria rioja valencia comunitat valenciana comunidad valenciana ceuta melilla alava araba
+bizkaia vizcaya gipuzkoa guipuzcoa bilbao vitoria gasteiz donostia san sebastian barcelona girona
+lleida tarragona sevilla malaga cadiz cordoba granada huelva jaen almeria zaragoza huesca teruel
+oviedo gijon palma mallorca ibiza menorca tenerife las palmas gran canaria santander burgos
+valladolid salamanca segovia avila soria palencia zamora toledo albacete ciudad real cuenca
+guadalajara badajoz caceres coruña lugo ourense pontevedra vigo santiago alicante castellon
+elche cartagena pamplona iruña logroño vasco vasca vascos vascas catalan catalana andaluz
+andaluza gallego gallega madrileño madrileña valenciano valenciana canario canaria
+""".split()
+PLACE_WEIGHT = 0.3
+PLACE_KEYS = set()
+for _w in PLACE_NAMES:
+    PLACE_KEYS.add("e:" + fold(_w))
+    PLACE_KEYS.update(tokens(_w))
+PLACE_ENTS = {fold(w) for w in PLACE_NAMES} | {"pais vasco", "comunidad valenciana", "castilla leon",
+                                               "castilla la mancha", "san sebastian", "las palmas"}
+
 
 class Corpus:
     """Frecuencia documental de cada rasgo en la ventana reciente (para el IDF)."""
@@ -29,7 +54,8 @@ class Corpus:
 
 
 def vectorize(features, corpus):
-    vec = {t: (1.0 + math.log(w)) * corpus.idf(t) if w >= 1 else w * corpus.idf(t)
+    vec = {t: ((1.0 + math.log(w)) * corpus.idf(t) if w >= 1 else w * corpus.idf(t))
+           * (PLACE_WEIGHT if t in PLACE_KEYS else 1.0)
            for t, w in features.items()}
     norm = math.sqrt(sum(v * v for v in vec.values())) or 1.0
     return {t: v / norm for t, v in vec.items()}
@@ -99,8 +125,10 @@ class Matcher:
         m = max(cosine(vec, mv) for _, mv in cluster.members[-40:])
         if c < 0.10 and m < 0.20:
             return 0.0  # sin vocabulario común: compartir un nombre propio no basta
-        ents = set(ents)
-        core = cluster.core_entities()
+        if c < 0.14 and m < 0.40:
+            return 0.0  # se parece a un artículo suelto pero no a la noticia: así no se encadenan temas
+        ents = set(ents) - PLACE_ENTS
+        core = cluster.core_entities() - PLACE_ENTS
         if ents and core:
             shared = len(ents & core)
             e = shared / max(2, min(len(ents), len(core)))
@@ -110,6 +138,8 @@ class Matcher:
         s = 0.45 * c + 0.35 * m + 0.20 * e
         if gap > 24 * 3600:
             s *= 0.85  # noticias viejas atraen menos
+        if cluster.first_time and ts - cluster.first_time > 48 * 3600:
+            s *= 0.85  # una noticia de hace días solo crece con piezas muy claramente suyas
         return s
 
     def best_match(self, vec, ents, ts):
@@ -132,6 +162,31 @@ class Matcher:
         cl.touched = True
         self.clusters[cl.id] = cl
         return cl, 1.0, True
+
+    def outliers(self, min_members=3, floor=0.10):
+        """Artículos que no se parecen al resto de su noticia (se colaron por encadenamiento).
+        Devuelve [(art_id, cluster)] y los quita de su noticia."""
+        out = []
+        for cl in list(self.clusters.values()):
+            if cl.merged_into is not None or len(cl.members) < min_members:
+                continue
+            keep, gone = [], []
+            for art_id, vec in cl.members:
+                rest = Counter(cl.sum)
+                rest.subtract(vec)
+                norm = math.sqrt(sum(v * v for v in rest.values() if v > 0)) or 1.0
+                sim = sum(v * rest.get(t, 0.0) for t, v in vec.items()) / norm
+                (keep if sim >= floor else gone).append((art_id, vec))
+            if not gone or len(keep) < 2:      # nada que quitar, o noticia sin núcleo claro
+                continue
+            out += [(art_id, cl) for art_id, _ in gone]
+            cl.members = keep
+            cl.sum = Counter()
+            for _, v in keep:
+                cl.sum.update(v)
+            cl._centroid = None
+            cl.touched = True
+        return out
 
     def merge_pass(self):
         """Fusiona noticias tocadas en este ciclo con otras muy parecidas.

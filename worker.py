@@ -149,6 +149,15 @@ def cluster_items(conn, items, now):
         stats["new" if is_new else "joined"] += 1
         log.debug("%s %.2f [%s] %s", "NUEVA " if is_new else "AÑADE ", score, it["source"], it["title"])
 
+    # artículos que se colaron en una noticia que no es la suya: pasan a ser noticia aparte
+    ejected = matcher.outliers()
+    for art_id, old in ejected[:50]:
+        cid = new_cluster_id()
+        conn.execute("UPDATE articles SET cluster_id=? WHERE id=?", (cid, art_id))
+        conn.execute("UPDATE clusters SET updated_at=? WHERE id=?", (now, old.id))
+        log.info("Separado el artículo %s de la noticia %s: no trata de lo mismo", art_id, old.id)
+    stats["separated"] = min(len(ejected), 50)
+
     merges = matcher.merge_pass()
     for src, dst in merges:
         conn.execute("UPDATE articles SET cluster_id=? WHERE cluster_id=?", (dst, src))
