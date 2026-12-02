@@ -155,7 +155,9 @@ def cluster_items(conn, items, now):
         cid = new_cluster_id()
         conn.execute("UPDATE articles SET cluster_id=? WHERE id=?", (cid, art_id))
         conn.execute("UPDATE clusters SET updated_at=? WHERE id=?", (now, old.id))
-        log.info("Separado el artículo %s de la noticia %s: no trata de lo mismo", art_id, old.id)
+        t = conn.execute("SELECT title FROM articles WHERE id=?", (art_id,)).fetchone()
+        h = conn.execute("SELECT headline FROM clusters WHERE id=?", (old.id,)).fetchone()
+        log.info("Separado «%s» de la noticia %s «%s»", t[0] if t else art_id, old.id, (h[0] if h else "") or "")
     stats["separated"] = min(len(ejected), 50)
 
     merges = matcher.merge_pass()
