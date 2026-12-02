@@ -163,6 +163,9 @@ def timeline_lines(conn, cid, countries, stored=()):
                 t = f"➕ Se suma{'n' if len(ev['sources']) > 1 else ''} {_e(_names(ev['sources']))}"
             else:
                 t = f"📰 Nueva información de {_e(_names(ev['follow']))}"
+            if not ev["first"] and ev.get("title"):     # qué aporta: el titular de la pieza nueva
+                title = breaking.strip_label(ev["title"])
+                t += f"\n      <i>«{_e(title if len(title) <= 110 else title[:107].rsplit(' ', 1)[0] + '…')}»</i>"
         elif ev["kind"] == "ai":
             n = ev.get("n_sources")
             if ev["first"]:
