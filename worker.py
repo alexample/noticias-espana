@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import config
 import breaking
+import sections
 import db
 import export
 import deportes
@@ -218,6 +219,40 @@ def refresh_clusters(conn, now):
 
 # ---------------------------------------------------------------- redacción IA
 
+def fix_teletext_headlines(conn, limit=25):
+    """Titulares de teletexto que faltan o no caben: se piden todos juntos a la IA, en una
+    sola llamada, en vez de cortarlos (antes salía «Muere a los 96 años el histórico...»)."""
+    if not writer.ai_enabled():
+        return 0
+    rows = conn.execute(
+        """SELECT c.id, COALESCE(c.headline, a.title) AS h FROM clusters c
+           LEFT JOIN articles a ON a.id = c.rep_article_id
+           WHERE c.status='active' AND (c.n_sources >= 2 OR c.breaking_at IS NOT NULL)
+             AND (c.tt IS NULL OR c.tt = '' OR length(c.tt) > 32) AND COALESCE(c.headline, a.title) IS NOT NULL
+           ORDER BY c.relevance DESC LIMIT ?""", (limit,)).fetchall()
+    if not rows:
+        return 0
+    last = conn.execute("SELECT v FROM kv WHERE k='tt_fail'").fetchone()
+    if last and time.time() - float(last[0]) < 3600:
+        return 0
+    try:
+        short = writer.shorten_headlines([breaking.strip_label(r["h"]) for r in rows])
+    except Exception as e:
+        conn.execute("INSERT OR REPLACE INTO kv(k, v) VALUES ('tt_fail', ?)", (str(time.time()),))
+        conn.commit()
+        log.warning("Titulares de teletexto: %s", e)
+        return 0
+    n = 0
+    for r, t in zip(rows, short):
+        # si la IA no da uno válido, el recorte algorítmico (y no se vuelve a pedir)
+        conn.execute("UPDATE clusters SET tt=? WHERE id=?",
+                     (t or sections.short_headline(breaking.strip_label(r["h"])), r["id"]))
+        n += bool(t)
+    conn.commit()
+    log.info("Titulares de teletexto: %d de %d", n, len(rows))
+    return n
+
+
 def write_pending(conn, now):
     if not writer.ai_enabled():
         return 0
@@ -315,6 +350,10 @@ def run_cycle(conn, fetcher=feeds.fetch_source, now=None, telegram_inline=True):
         log.exception("Menéame falló")
     stats["ai_written"] = write_pending(conn, now)
     stats["readers"] = youtube.summarize_pending(conn, now)
+    try:
+        stats["tt"] = fix_teletext_headlines(conn)
+    except Exception:
+        log.exception("Titulares de teletexto fallaron")
     try:
         if fetcher is feeds.fetch_source:      # en las pruebas (fetcher falso) no se sale a la red
             deportes.update(now=now)

@@ -184,6 +184,30 @@ Comentarios de lectores en {channels} (vídeos de YouTube de esos medios y, si a
 Resume en 2-3 frases (máximo 70 palabras) qué opinan los lectores. Si las opiniones están muy divididas, dilo. Si los comentarios de un canal se inclinan claramente hacia una postura distinta de los de otro, tenlo en cuenta y no la presentes como la opinión general (puedes decir, por ejemplo, que en un canal predomina una postura y en otro la contraria). Devuelve SOLO un JSON: {{"resumen": "..."}}"""
 
 
+TT_PROMPT = """Reescribe cada titular como titular de teletexto de 30 caracteres como máximo
+(cuenta los espacios). Tiene que entenderse solo: quita detalles, usa dos puntos o el nombre
+clave, pero nunca lo dejes a medias. Sin punto final. Ejemplos: «Muere el actor Michael Caine»,
+«Inditex gana 4.982 millones», «Alaska: terremoto de 7,4».
+Devuelve SOLO una lista JSON de textos, en el mismo orden.
+
+{items}"""
+
+
+def shorten_headlines(headlines):
+    """Titulares de teletexto (≤32 caracteres) para varios titulares en una sola llamada.
+    Devuelve una lista del mismo tamaño; None donde no se pudo."""
+    if not headlines:
+        return []
+    items = "\n".join(f"{i + 1}. {h}" for i, h in enumerate(headlines))
+    text = call_claude(TT_PROMPT.format(items=items), "Editor de teletexto en España.", max_tokens=1200)
+    arr = json.loads(text[text.find("["):text.rfind("]") + 1], strict=False)
+    out = []
+    for i in range(len(headlines)):
+        t = arr[i].strip().rstrip(".") if i < len(arr) and isinstance(arr[i], str) else ""
+        out.append(t if 0 < len(t) <= 32 else None)
+    return out
+
+
 def summarize_readers(headline, comments):
     """Resumen de lo que opinan los lectores (comentarios de YouTube).
     comments: [(canal, texto)] o [texto]. Devuelve el texto del resumen."""

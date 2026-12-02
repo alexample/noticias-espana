@@ -398,11 +398,15 @@ function buildPages(data) {
   for (const sec of SECTIONS.slice(1)) {
     lists[sec.key] = stories.filter(s => (s.section || "sociedad") === sec.key && (s.n_sources >= 2 || s.breaking)).slice(0, 14);
   }
-  // número de página de cada noticia (la primera sección en la que aparece)
-  for (const sec of SECTIONS) {
-    lists[sec.key].forEach((s, i) => { if (!storyPage.has(s.id)) storyPage.set(s.id, sec.base + 1 + i); });
+  // número de página de cada noticia: el de su sección, en el orden de la sección (121, 122...),
+  // así en cada bloque los números van seguidos. AHORA solo enlaza; usa 103-119 para las
+  // noticias que no están en ninguna sección
+  for (const sec of SECTIONS.slice(1)) {
+    lists[sec.key].forEach((s, i) => storyPage.set(s.id, sec.base + 1 + i));
   }
-  const secOf = id => SECTIONS.find(sec => lists[sec.key].some(s => s.id === id)) || SECTIONS[4];
+  let spare = 103;
+  for (const s of lists.ahora) if (!storyPage.has(s.id)) storyPage.set(s.id, spare++);
+  const secOf = id => SECTIONS.slice(1).find(sec => lists[sec.key].some(s => s.id === id)) || SECTIONS[0];
 
   // páginas de noticia
   for (const sec of SECTIONS) {
