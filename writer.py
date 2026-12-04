@@ -77,7 +77,17 @@ def _post(payload):
         raise RuntimeError(f"HTTP {e.code}: {e.read()[:300]!r}") from None
 
 
+class AIUnavailable(RuntimeError):
+    """Sin saldo o sin permiso en la API: no tiene sentido seguir llamando en este ciclo."""
+
+
+_down = None
+
+
 def call_claude(prompt, system, max_tokens=2000):
+    global _down
+    if _down:
+        raise AIUnavailable(_down)
     payload = {
         "model": config.AI_MODEL,
         "max_tokens": max_tokens,
@@ -91,7 +101,11 @@ def call_claude(prompt, system, max_tokens=2000):
     try:
         data = _post(payload)
     except RuntimeError as e:
-        if not str(e).startswith("HTTP 400"):
+        msg = str(e)
+        if "credit balance" in msg or msg.startswith(("HTTP 401", "HTTP 403")):
+            _down = "IA sin saldo o sin acceso: " + msg[:160]
+            raise AIUnavailable(_down) from None
+        if not msg.startswith("HTTP 400"):
             raise
         # modelo que no admite esas opciones: se reintenta con la petición básica
         payload.pop("thinking"); payload.pop("output_config")
@@ -165,7 +179,11 @@ def write_story(articles, foreign=None, previous=None):
 
 
 def ai_enabled():
-    return bool(config.ANTHROPIC_API_KEY)
+    return bool(config.ANTHROPIC_API_KEY) and not _down
+
+
+def is_down():
+    return bool(_down)
 
 
 READERS_SYSTEM = (

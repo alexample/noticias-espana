@@ -276,6 +276,9 @@ def write_pending(conn, now):
         (config.AI_MIN_SOURCES, now - config.AI_MIN_INTERVAL_MIN * 60, config.AI_MAX_PER_CYCLE)).fetchall()
     done = 0
     for row in pending:
+        if writer.is_down():       # sin saldo: no se gastan 7 s por noticia en llamadas que fallan
+            log.warning("IA no disponible; se deja de redactar en este ciclo")
+            break
         arts = [dict(a) for a in conn.execute(
             "SELECT source, title, summary, published_at FROM articles WHERE cluster_id=?", (row["id"],))]
         try:
@@ -360,6 +363,9 @@ def run_cycle(conn, fetcher=feeds.fetch_source, now=None, telegram_inline=True):
         log.exception("Menéame falló")
     stats["ai_written"] = write_pending(conn, now)
     stats["readers"] = youtube.summarize_pending(conn, now)
+    conn.execute("INSERT OR REPLACE INTO kv(k, v) VALUES ('ai_down_at', ?)",
+                 (str(now) if writer.is_down() else "0",))
+    conn.commit()
     try:
         stats["tt"] = fix_teletext_headlines(conn)
     except Exception:

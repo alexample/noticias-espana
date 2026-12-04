@@ -113,11 +113,12 @@ def format_new(story, sources, flags, is_breaking=False, updated=False):
     return "\n".join(lines)
 
 
-def format_breaking(story, rep, sources):
-    """Última hora todavía sin redactar: titular original citando al medio, sin IA."""
+def format_breaking(story, rep, sources, is_breaking=True):
+    """Noticia todavía sin redactar (última hora, o la IA no está disponible): titular
+    original citando al medio, sin IA."""
     title = breaking.strip_label(rep["title"])
-    lines = [_header("Última hora", len(sources)), "", f"🔴 <b>{_e(title)}</b>", "",
-             f"Según {_e(rep['source'])}."]
+    lines = [_header("Última hora" if is_breaking else "Noticia confirmada", len(sources)), "",
+             f"{'🔴 ' if is_breaking else ''}<b>{_e(title)}</b>", "", f"Según {_e(rep['source'])}."]
     if len(sources) == 1:
         lines.append("☑️ Pendiente de confirmar por otros medios")
     else:
@@ -205,7 +206,7 @@ def render(conn, c, countries, events=None):
         rep = conn.execute("SELECT title, source FROM articles WHERE id=?", (c["rep_article_id"],)).fetchone()
         if not rep:
             return None
-        text = format_breaking(c, rep, srcs)
+        text = format_breaking(c, rep, srcs, is_breaking)
     link = "\n\n" + _link(c["id"])
     base = text[:-len(link)] if text.endswith(link) else text
     omitted = 0
@@ -265,20 +266,27 @@ def process(conn, now, sender=None, countries=None, written_before=None, pinner=
     new = updates = 0
     try:
         # 1) noticias que acaban de cruzar el umbral, o de última hora (aunque tengan un solo medio)
+        # si la IA no puede redactar (sin saldo) se publica igual con el titular de un medio
+        # en cuanto la noticia lleva 20 min en la web; si la IA va bien pero tarda, a las 2 h
+        down = conn.execute("SELECT v FROM kv WHERE k='ai_down_at'").fetchone()
+        ai_down = bool(down and float(down[0] or 0) > now - 3 * 3600)
+        wait = 20 * 60 if ai_down else 2 * 3600
         rows = conn.execute(
             """SELECT c.* FROM clusters c LEFT JOIN telegram_posts t ON t.cluster_id = c.id
                WHERE t.cluster_id IS NULL AND c.status='active' AND c.last_published >= ?
                  AND ((c.n_sources >= ? AND c.headline IS NOT NULL
                        AND (? IS NULL OR c.ai_written_at < ?))       -- su página ya está en la web
                       OR (c.breaking_at IS NOT NULL AND c.breaking_at >= ?
-                          AND (? IS NULL OR c.breaking_at < ?)))
+                          AND (? IS NULL OR c.breaking_at < ?))
+                      OR (c.n_sources >= ? AND c.headline IS NULL AND c.created_at < ?))
                ORDER BY (c.breaking_at IS NOT NULL) DESC, c.relevance DESC LIMIT ?""",
             (now - 6 * 3600, config.TELEGRAM_MIN_SOURCES, written_before, written_before,
              now - breaking.BREAKING_TTL_S, written_before, written_before,
+             config.TELEGRAM_MIN_SOURCES, now - wait,
              config.TELEGRAM_MAX_NEW_PER_CYCLE)).fetchall()
         for c in rows:
             n = c["n_sources"]
-            first = (f"Publicada · confirmada por {n} medios" if c["headline"] and n >= 2
+            first = (f"Publicada · confirmada por {n} medios" if n >= 2 and not c["breaking_at"]
                      else f"Última hora · {'1 medio' if n == 1 else f'{n} medios'}")
             events = [[now, first]]
             text = render(conn, c, countries, events)
@@ -289,7 +297,7 @@ def process(conn, now, sender=None, countries=None, written_before=None, pinner=
             conn.execute(
                 """INSERT INTO telegram_posts(cluster_id, message_id, posted_at, last_update_at, posted_ai, tl,
                                               text_hash, edited_at) VALUES (?,?,?,?,?,?,?,?)""",
-                (c["id"], msg_id, now, c["ai_written_at"] or now, 1 if c["headline"] else 0,
+                (c["id"], msg_id, now, c["ai_written_at"] or now, 1 if (c["headline"] or (n >= 2 and not c["breaking_at"])) else 0,
                  json.dumps(events, ensure_ascii=False), _fp(text), now))
             conn.commit()
             new += 1

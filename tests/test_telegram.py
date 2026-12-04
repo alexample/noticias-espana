@@ -118,6 +118,21 @@ class TestTelegram(unittest.TestCase):
         self.assertEqual(len(f.edits), n)
         self.assertEqual(len(f.sent), 1)
 
+    def test_sin_ia_se_publica_con_el_titular_de_un_medio(self):
+        self.story(1, 5, relevance=5, headline=None)
+        self.conn.execute("INSERT INTO telegram_posts(cluster_id, message_id, posted_at, last_update_at) VALUES (99, 1, 0, 0)")
+        self.conn.execute("UPDATE clusters SET created_at=?, rep_article_id=(SELECT MIN(id) FROM articles WHERE cluster_id=1) WHERE id=1", (NOW - 1800,))
+        self.conn.commit()
+        f = FakeSender()
+        worker.publish_telegram(self.conn, NOW, fresh_db=False, sender=f)
+        self.assertEqual(len(f.sent), 0)                 # con la IA bien, se espera a que redacte
+        self.conn.execute("INSERT OR REPLACE INTO kv(k, v) VALUES ('ai_down_at', ?)", (str(NOW - 60),))
+        self.conn.commit()
+        worker.publish_telegram(self.conn, NOW, fresh_db=False, sender=f)
+        self.assertEqual(len(f.sent), 1)
+        self.assertIn("Noticia confirmada", f.sent[0][0])
+        self.assertIn("Según", f.sent[0][0])
+
     def test_top_fijado(self):
         config.TELEGRAM_TOP_ENABLED = 1
         self.story(1, 5, relevance=5, headline="Uno")
