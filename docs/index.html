@@ -79,6 +79,10 @@
   details.evo > summary .chev { margin-left: auto; transition: transform .15s ease; color: var(--muted); }
   details.evo[open] > summary .chev { transform: rotate(180deg); }
   details.evo[open] > summary { border-bottom: 1px solid var(--line); }
+  .evo li.more { display: none; }
+  .evo.all li.more { display: block; }
+  .evo-more { display: block; margin: 0 16px 14px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px;
+              background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
   .evo ol { list-style: none; margin: 0; padding: 14px 16px 6px 16px; }
   .evo li { position: relative; padding: 0 0 16px 22px; }
   .evo li::before { content: ""; position: absolute; left: 4px; top: 6px; bottom: -6px; width: 2px; background: var(--line); }
@@ -290,9 +294,10 @@ function evolution(s) {
     }
     return `<li class="${cls}"><div class="when">${hhmm(e.at)}</div><div class="what">${what}</div>${quote ? `<div class="quote">${quote}</div>` : ""}</li>`;
   };
-  return `<details class="evo">
+  return `<details class="evo" open>
     <summary>Evolución de la noticia <span class="count">· ${ev.length} momentos · última ${ago(ev[0].at)}</span><span class="chev">▾</span></summary>
-    <ol>${ev.map(item).join("")}</ol>
+    <ol>${ev.map((e, i) => i < 5 ? item(e) : item(e).replace('<li class="', '<li class="more ')).join("")}</ol>
+    ${ev.length > 5 ? `<button class="evo-more" onclick="this.parentNode.classList.add('all'); this.remove()">Ver los ${ev.length - 5} momentos anteriores</button>` : ""}
   </details>`;
 }
 
@@ -327,8 +332,10 @@ function readersSection(s) {
   </section>`;
 }
 
+let evoClosed = null;   // id de la noticia en la que el lector plegó la evolución
 function renderStory(id) {
-  const wasOpen = !!document.querySelector("details.evo[open]");
+  const shown = document.querySelector("details.evo");
+  if (shown && shown.dataset.id === String(id)) evoClosed = shown.open ? null : String(id);
   $("#bar").style.display = "none";
   if (DATA.merged[id]) { location.replace(`#/noticia/${DATA.merged[id]}`); return; }
   const s = DATA.stories.find(x => String(x.id) === String(id));
@@ -341,13 +348,13 @@ function renderStory(id) {
     <a class="back" href="#/">← Portada</a>
     <div>${s.breaking ? `<span class="bk"><span class="pulse"></span>Última hora</span>` : ""}</div>
     <h1>${esc(s.headline)}</h1>
+    ${evolution(s)}
     ${s.lead ? `<p class="lead">${esc(s.lead)}</p>` : ""}
     <div class="foot" style="margin-bottom:8px">
       ${badge(s.n_sources)}<span>${s.n_articles} ${s.n_articles === 1 ? "artículo" : "artículos"}</span>
       <span>· primera publicación ${hhmm(s.first_published)}</span><span>· última ${ago(s.last_published)}</span>
     </div>
     ${followButton(s)}
-    ${evolution(s)}
     ${img ? `<img class="hero" src="${esc(img)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
     <div class="body">${body}</div>
     ${readersSection(s)}
@@ -365,7 +372,9 @@ function renderStory(id) {
       </div></li>`).join("")}</ul>
     ${intlSection(s)}
   </article>`;
-  if (wasOpen) { const d = document.querySelector("details.evo"); if (d) d.open = true; }
+  // la evolución sale desplegada al entrar; si el lector la pliega, se respeta al recargar
+  const d = document.querySelector("details.evo");
+  if (d) { d.dataset.id = String(id); if (evoClosed === String(id)) d.open = false; }
 }
 
 function render() {
